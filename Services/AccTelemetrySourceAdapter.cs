@@ -158,7 +158,7 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
             TyreTemp: Corners(p.TyreCoreTemperature),
             TyrePress: Corners(p.WheelsPressure),
             // ACC leaves tyreWear at zero; omit it rather than report "no wear".
-            TyreWear: p.TyreWear is { Length: >= 4 } w && w.Any(x => x > 0) ? Corners(w) : null,
+            TyreWear: WearOrNull(p.TyreWear),
             BrakeTemp: Corners(p.BrakeTemp),
             Slip: Corners(p.WheelSlip),
             Frame: p.PacketId);
@@ -238,7 +238,11 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
         return AccTrackLengths.Lookup(_lastStatic?.Track);
     }
 
-    private static Coordinates? SafeCarCoordinates(SPageFileGraphic g)
+    /// <summary>ACC leaves tyreWear at zero on most builds; omit it rather than report "no wear".</summary>
+    internal static T1Corners? WearOrNull(float[]? wear)
+        => wear is { Length: >= 4 } w && w.Any(x => x > 0) ? Corners(w) : null;
+
+    internal static Coordinates? SafeCarCoordinates(SPageFileGraphic g)
     {
         if (g.CarCoordinates is not { } coords || g.CarIDs is not { } ids) return null;
         // PlayerCarID is a car id, not an index: find the slot that holds it.
