@@ -38,9 +38,14 @@ public sealed class AppSettings
     [JsonPropertyName("showLocalWsInfo")]
     public bool ShowLocalWsInfo { get; set; } = true;
 
-    /// <summary>Persist telemetry to local session log files for post-race analysis. Default: on.</summary>
+    /// <summary>Keep a full telemetry log of each session on this PC, about 10 MB a minute. Default: off, except in Debug builds.</summary>
     [JsonPropertyName("enableSessionLogging")]
-    public bool EnableSessionLogging { get; set; } = true;
+    public bool EnableSessionLogging { get; set; } =
+#if DEBUG
+        true;
+#else
+        false;
+#endif
 
     /// <summary>
     /// Stream telemetry live while driving (spectators, OBS overlays). Laps are recorded and uploaded

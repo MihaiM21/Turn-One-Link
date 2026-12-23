@@ -27,7 +27,8 @@ if ($LASTEXITCODE -ne 0) { Write-Error "Publish failed."; exit $LASTEXITCODE }
 Write-Host "2/2: Packing with Velopack (channel: $Channel)..." -ForegroundColor Cyan
 $packArgs = @(
     "pack",
-    "--packId", "TurnOneLink",
+    # Also the folder it installs into, which it empties when it runs again: never the data folder (Services/AppPaths.cs).
+    "--packId", "TurnOneLinkApp",
     "--packVersion", $version,
     "--packTitle", "Turn One Link",
     "--packAuthors", "Turn One",
@@ -42,4 +43,4 @@ if ($SignMetadata) { $packArgs += @("--azureTrustedSignFile", $SignMetadata) }
 & vpk @packArgs
 if ($LASTEXITCODE -ne 0) { Write-Error "Velopack pack failed."; exit $LASTEXITCODE }
 
-Write-Host "`nDone: ./Releases/TurnOneLink-win-Setup.exe ($version, $Channel)" -ForegroundColor Green
+Write-Host "`nDone: ./Releases/TurnOneLinkApp-$Channel-Setup.exe ($version)" -ForegroundColor Green

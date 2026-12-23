@@ -7,7 +7,6 @@ namespace Turn_One_Link.Services;
 
 internal static class SecureTokenStore
 {
-    private const string AppFolderName = "TurnOneLink";
     private const string AuthFileName = "authstate.bin";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -48,11 +47,7 @@ internal static class SecureTokenStore
             File.Delete(path);
     }
 
-    private static string GetStoragePath()
-    {
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return Path.Combine(appData, AppFolderName, AuthFileName);
-    }
+    private static string GetStoragePath() => Path.Combine(AppPaths.DataDir, AuthFileName);
 }
 
 

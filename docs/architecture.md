@@ -45,7 +45,7 @@ the same regardless of which sim is running.
                                 ▼
                     ┌─────────────────────────────┐
                     │  Turn One Backend            │
-                    │  https://backend.t1f1.com   │
+                    │  https://backend.turnonehub.com   │
                     │                             │
                     │  REST: /api/auth/login      │
                     │  REST: /api/auth/me         │
@@ -65,7 +65,7 @@ the same regardless of which sim is running.
 Before any telemetry flows, the desktop app logs in via HTTP POST:
 
 ```http
-POST https://backend.t1f1.com/api/auth/login
+POST https://backend.turnonehub.com/api/auth/login
 Content-Type: application/json
 
 {
@@ -101,7 +101,7 @@ is sim-agnostic.
 After login succeeds and a supported sim is detected running, the app opens a **WebSocket connection**:
 
 ```http
-WSS: wss://backend.t1f1.com/api/ws/telemetry
+WSS: wss://backend.turnonehub.com/api/ws/telemetry
 Headers:
   Authorization: Bearer <access_token>
 ```

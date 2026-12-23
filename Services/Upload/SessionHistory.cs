@@ -22,7 +22,7 @@ public sealed class SessionHistoryEntry
 
 /// <summary>
 /// The last sessions Link recorded and where their upload stands, kept in
-/// <c>%LOCALAPPDATA%\TurnOneLink\sessions.json</c> so the list survives restarts. Thread-safe;
+/// <c>sessions.json</c> in <see cref="AppPaths.DataDir"/> so the list survives restarts. Thread-safe;
 /// <see cref="Changed"/> fires after every update.
 /// </summary>
 public sealed class SessionHistory

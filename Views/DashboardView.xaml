@@ -434,7 +434,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                     <TextBlock Text="Local session log" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Also keep a full telemetry log on this PC" Style="{StaticResource SettingDesc}"/>
+                                    <TextBlock Text="Also keep a full telemetry log on this PC, about 10 MB a minute" Style="{StaticResource SettingDesc}"/>
                                 </StackPanel>
                                 <CheckBox x:Name="EnableSessionLoggingToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
                                           VerticalAlignment="Center" AutomationProperties.Name="Local session log"

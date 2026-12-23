@@ -76,11 +76,9 @@ public class TelemetryStreamingService : IDisposable
     {
         _auth = auth;
         _onLog = onLog;
-        // Bumped for cloud protocol v2 (tick/lap_complete/session_start) — see installer.iss
-        // MyAppVersion, which must be kept in sync.
         _clientVersion = AppInfo.Version;
 
-        var baseUrl = apiBaseUrl ?? Environment.GetEnvironmentVariable("API_URL") ?? "https://backend.t1f1.com/api";
+        var baseUrl = apiBaseUrl ?? Environment.GetEnvironmentVariable("API_URL") ?? Hub.DefaultApiUrl;
         _wsUrl = baseUrl.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/') + "/ws/telemetry";
 
         _channel = Channel.CreateBounded<OutgoingMessage>(new BoundedChannelOptions(ChannelCapacity)

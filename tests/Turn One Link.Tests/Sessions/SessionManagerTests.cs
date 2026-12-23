@@ -81,4 +81,69 @@ public class SessionManagerTests
         ids.Should().HaveCount(2).And.OnlyHaveUniqueItems();
         ends.Should().Be(1);
     }
+
+    /// <summary>ACC goes live for a tenth of a second while it loads, before it knows the track or the car.</summary>
+    [Fact]
+    public void A_Session_Without_A_Track_Is_Announced_Once_The_Sim_Names_It()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var sm = new SessionManager(() => now);
+        var log = new List<string>();
+        var asked = 0;
+        sm.SessionStarted += s => log.Add($"start {s.Track}");
+        sm.SessionEnded += _ => log.Add("end");
+        sm.SessionInfoReadyV2 += i => log.Add($"info {i.TrackId}");
+        sm.StaticRefreshRequested += () => asked++;
+
+        sm.OnStatic(new T1StaticFrame("", "", "", "", 0, 0));
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+        sm.OnSessionInfoV2(Info(""));
+        now += TimeSpan.FromMilliseconds(300);
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+        log.Should().BeEmpty();
+        asked.Should().Be(2, "the sim is asked again until it knows");
+
+        sm.OnStatic(Static);
+        sm.OnSessionInfoV2(Info("paul_ricard"));
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+
+        log.Should().StartWith("start paul_ricard").And.NotContain("end");
+        log.Should().Contain("info paul_ricard");
+        log.Count(l => l.StartsWith("start")).Should().Be(1);
+    }
+
+    [Fact]
+    public void A_Sim_That_Closes_While_Loading_Leaves_No_Session()
+    {
+        var sm = new SessionManager();
+        var events = 0;
+        sm.SessionStarted += _ => events++;
+        sm.SessionEnded += _ => events++;
+
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+        sm.OnSimDisconnected();
+
+        events.Should().Be(0);
+    }
+
+    [Fact]
+    public void A_Sim_That_Never_Names_Its_Track_Still_Gets_A_Session()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var sm = new SessionManager(() => now);
+        var log = new List<string>();
+        sm.SessionStarted += _ => log.Add("start");
+        sm.SessionInfoReadyV2 += _ => log.Add("info");
+
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+        sm.OnSessionInfoV2(Info(""));
+        now += SessionManager.TrackPatience + TimeSpan.FromSeconds(1);
+        sm.OnGraphics(Graphics(T1SimStatus.Live));
+
+        log.Should().Equal("start", "info");
+    }
+
+    private static T1SessionInfo Info(string trackId) => new(
+        Source: "acc", SimVersion: null, TrackId: trackId, TrackName: trackId, TrackLengthM: 5842, SectorCount: 3, SectorBoundariesM: null,
+        CarId: "car", CarName: "car", CarClass: null, SessionType: T1SessionType.Practice, SessionTypeRaw: "AC_PRACTICE", Driver: "T", TickRateHz: 20);
 }
