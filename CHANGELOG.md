@@ -13,7 +13,7 @@ The first public version.
 
 Since the test builds:
 
-- The gap on the phone uses your own best lap. In ACC it nearly always fell back to the game's own figure.
+- The gap on the phone is to your own best lap in every sim. It used the game's own figure, which F1 25 doesn't have.
 - ACC tracks where the timing line isn't where the track starts, such as Silverstone, are measured from the line.
 - ACC no longer leaves an empty session behind while it loads.
 - The full telemetry log is off unless you want it: it wrote about 10 MB a minute.
