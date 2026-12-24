@@ -17,6 +17,7 @@ public partial class LoginView : UserControl
     public LoginView()
     {
         InitializeComponent();
+        SignUpLink.NavigateUri = Services.Hub.SignUpPage;
         SignUpLink.RequestNavigate += (s, e) =>
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo

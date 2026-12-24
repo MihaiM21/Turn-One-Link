@@ -45,6 +45,13 @@ public class SessionManager
 
     private T1StaticFrame? _latestStatic;
     private bool _staticPendingForNewSession;
+    private T1SessionInfo? _heldInfo;
+    private DateTimeOffset _liveSince;
+    private DateTimeOffset _askedForStaticAt;
+
+    /// <summary>How long a session waits for the sim to name the track before it starts without.</summary>
+    public static readonly TimeSpan TrackPatience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AskAgainAfter = TimeSpan.FromMilliseconds(250);
 
     // Cloud protocol v2 identity rule (docs/telemetry/backend_contract_v2.md §1): a new
     // sessionId opens whenever source/track/car/session-type changes, on top of the v1
@@ -111,21 +118,33 @@ public class SessionManager
         _latestStatic = s;
 
         // If a session was waiting on a fresh static read, finalize start now
-        if (_staticPendingForNewSession && _phase == SessionPhase.Live && _activeSessionId != null)
-        {
-            _staticPendingForNewSession = false;
-            _activeTrack = s.Track ?? "";
-            _activeCarModel = s.CarModel ?? "";
-            _activeDriver = $"{s.PlayerName} {s.PlayerSurname}".Trim();
+        if (_staticPendingForNewSession && _phase == SessionPhase.Live && KnowsTrack) Announce();
+    }
 
-            SessionStarted?.Invoke(new SessionInfo(
-                _activeSessionId,
-                _activeSessionType,
-                _activeTrack,
-                _activeCarModel,
-                _activeDriver,
-                _now()));
-        }
+    /// <summary>ACC goes live for a moment while it is still loading, with an empty track and car.</summary>
+    private bool KnowsTrack => !string.IsNullOrWhiteSpace(_latestStatic?.Track);
+
+    private void Announce()
+    {
+        if (_activeSessionId == null) return;
+        _staticPendingForNewSession = false;
+        var s = _latestStatic;
+        _activeTrack = s?.Track ?? "";
+        _activeCarModel = s?.CarModel ?? "";
+        _activeDriver = $"{s?.PlayerName} {s?.PlayerSurname}".Trim();
+
+        SessionStarted?.Invoke(new SessionInfo(
+            _activeSessionId,
+            _activeSessionType,
+            _activeTrack,
+            _activeCarModel,
+            _activeDriver,
+            _now()));
+
+        var held = _heldInfo;
+        _heldInfo = null;
+        // What was held from before the sim named the track is out of date; the real one follows.
+        if (held != null && string.IsNullOrWhiteSpace(held.TrackId) == !KnowsTrack) OnSessionInfoV2(held);
     }
 
     /// <summary>Sim disconnected entirely — close any active session.</summary>
@@ -149,6 +168,13 @@ public class SessionManager
     public void OnSessionInfoV2(T1SessionInfo info)
     {
         var key = $"{info.Source}|{info.TrackId}|{info.CarId}|{info.SessionType}";
+
+        // Not before the session itself has been announced.
+        if (_staticPendingForNewSession)
+        {
+            _heldInfo = info;
+            return;
+        }
 
         if (_activeSessionId != null && _activeV2IdentityKey != null && _activeV2IdentityKey != key)
         {
@@ -187,6 +213,10 @@ public class SessionManager
         else
         {
             _phase = SessionPhase.Live;
+            if (!_staticPendingForNewSession) return;
+            // A sim that never names its track still gets its laps recorded.
+            if (_now() - _liveSince > TrackPatience) Announce();
+            else if (_now() - _askedForStaticAt > AskAgainAfter) AskForStatic();
         }
     }
 
@@ -213,36 +243,34 @@ public class SessionManager
         _bestLapMs = 0;
         _phase = SessionPhase.Live;
 
-        // Emit session_start exactly once: now, from the cached static block if there is one,
-        // otherwise from the fresh static read requested below.
-        _staticPendingForNewSession = !_latestStatic.HasValue;
-        StaticRefreshRequested?.Invoke();
+        _liveSince = _now();
 
-        if (_latestStatic.HasValue)
-        {
-            var s = _latestStatic.Value;
-            _activeTrack = s.Track ?? "";
-            _activeCarModel = s.CarModel ?? "";
-            _activeDriver = $"{s.PlayerName} {s.PlayerSurname}".Trim();
-            SessionStarted?.Invoke(new SessionInfo(
-                _activeSessionId,
-                _activeSessionType,
-                _activeTrack,
-                _activeCarModel,
-                _activeDriver,
-                _now()));
-        }
+        // Emit session_start exactly once: now, from the cached static block if it names the track,
+        // otherwise from a later static read.
+        var isKnown = KnowsTrack;
+        _staticPendingForNewSession = !isKnown;
+        AskForStatic();
+        // The answer can come at once, and then the session has already been announced.
+        if (isKnown) Announce();
+    }
+
+    private void AskForStatic()
+    {
+        _askedForStaticAt = _now();
+        StaticRefreshRequested?.Invoke();
     }
 
     private void EndIfActive()
     {
         if (_activeSessionId == null) return;
 
-        SessionEnded?.Invoke(new SessionEndInfo(
-            _activeSessionId,
-            _now(),
-            _completedLaps,
-            _bestLapMs));
+        // One that was never announced has nothing to end.
+        if (!_staticPendingForNewSession)
+            SessionEnded?.Invoke(new SessionEndInfo(
+                _activeSessionId,
+                _now(),
+                _completedLaps,
+                _bestLapMs));
 
         _activeSessionId = null;
         _activeSessionType = T1SessionType.Unknown;
@@ -254,5 +282,6 @@ public class SessionManager
         _bestLapMs = 0;
         _staticPendingForNewSession = false;
         _activeV2IdentityKey = null;
+        _heldInfo = null;
     }
 }

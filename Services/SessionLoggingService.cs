@@ -9,23 +9,22 @@ using Timer = System.Timers.Timer;
 namespace Turn_One_Link.Services;
 
 /// <summary>
-/// Logs telemetry to a per-session JSONL file under %LOCALAPPDATA%\TurnOneLink\sessions\ for
-/// post-race analysis. Writes are buffered (no per-line flush) since physics arrives at full
+/// Logs telemetry to a per-session JSONL file in <see cref="AppPaths.SessionLogsDir"/>, for looking into a problem.
+/// Off unless the driver switches it on: at full rate it writes about 10 MB a minute, and laps are recorded and
+/// uploaded without it. Writes are buffered (no per-line flush) since physics arrives at full
 /// sim rate; a periodic timer plus explicit flushes at lap boundaries, session end, and app
 /// shutdown bound how much data a crash could lose.
 ///
-/// Applies a retention policy at each session start: delete sessions older than 30 days, then
-/// trim to the newest 100 if still over that count.
+/// Applies a retention policy at each session start: delete sessions older than 30 days, then the oldest ones
+/// until the rest fits in <see cref="MaxTotalBytes"/>.
 /// </summary>
 public sealed class SessionLoggingService : IDisposable
 {
     private const int RetentionDays = 30;
-    private const int RetentionMaxSessions = 100;
+    public const long MaxTotalBytes = 2L * 1024 * 1024 * 1024;
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
 
-    private static readonly string SessionsDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "TurnOneLink", "sessions");
+    private static readonly string SessionsDir = AppPaths.SessionLogsDir;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -54,7 +53,7 @@ public sealed class SessionLoggingService : IDisposable
     {
         if (!Enabled) return;
 
-        RunRetentionCleanup();
+        RunRetentionCleanup(SessionsDir, MaxTotalBytes);
 
         try
         {
@@ -113,7 +112,7 @@ public sealed class SessionLoggingService : IDisposable
     public void OnPhysics(T1PhysicsFrame p)
     {
         if (_writer == null) return;
-        WriteLine("physics", p); // full rate, no throttling — disk space is not a constraint
+        WriteLine("physics", p);
     }
 
     /// <summary>Best-effort flush on app shutdown so a crash loses at most a fraction of a
@@ -189,22 +188,26 @@ public sealed class SessionLoggingService : IDisposable
         catch { }
     }
 
-    private static void RunRetentionCleanup()
+    internal static void RunRetentionCleanup(string dir, long maxTotalBytes)
     {
         try
         {
-            if (!Directory.Exists(SessionsDir)) return;
+            if (!Directory.Exists(dir)) return;
 
             var cutoff = DateTime.UtcNow.AddDays(-RetentionDays);
-            var files = new DirectoryInfo(SessionsDir).GetFiles("*.jsonl")
+            var files = new DirectoryInfo(dir).GetFiles("*.jsonl")
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToList();
 
             var stale = files.Where(f => f.LastWriteTimeUtc < cutoff).ToList();
             foreach (var f in stale) TryDeleteSessionFiles(f);
 
-            var remaining = files.Except(stale).ToList();
-            foreach (var f in remaining.Skip(RetentionMaxSessions)) TryDeleteSessionFiles(f);
+            long total = 0;
+            foreach (var f in files.Except(stale))
+            {
+                total += f.Length;
+                if (total > maxTotalBytes) TryDeleteSessionFiles(f);
+            }
         }
         catch { /* never block session start over cleanup failure */ }
     }

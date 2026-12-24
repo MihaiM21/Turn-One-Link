@@ -9,10 +9,12 @@ Settings can be overridden with environment variables, loaded at startup by `App
 1. OS environment variables.
 2. **Debug builds only:** `.env`, then `.env.local`, next to the exe (copied there from the project
    folder on a Debug build). Both are gitignored and never published or installed.
-3. **Every build:** `%LOCALAPPDATA%\TurnOneLink\overrides.env` — per-user overrides that survive
+3. **Every build:** `%LOCALAPPDATA%\TurnOneLinkData\overrides.env` — per-user overrides that survive
    updates. The "Local devices" port editor writes `LOCAL_WS_PORT` here.
 
-Per-user state lives in `%LOCALAPPDATA%\TurnOneLink\` (`AppPaths.DataDir`): `settings.json`,
+Per-user state lives in `%LOCALAPPDATA%\TurnOneLinkData\` (`AppPaths.DataDir`; Debug builds use `TurnOneLink`). The app
+itself is in `%LOCALAPPDATA%\TurnOneLinkApp\`, which the installer and the uninstaller empty, so nothing may ever be
+kept there. In the data folder: `settings.json`,
 `authstate.bin` (DPAPI), `sessions\`, `turnone_debug.log`, `overrides.env`. Nothing is written next
 to the exe, because the install folder is replaced on every update.
 
@@ -20,7 +22,8 @@ to the exe, because the install folder is replaced on every update.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `API_URL` | `https://backend.t1f1.com/api` | Backend REST base; the WSS URL is derived from it |
+| `API_URL` | `https://backend.turnonehub.com/api`; Debug: `https://backend.t1f1.com/api` (dev server) | Backend REST base; the WSS URL is derived from it |
+| `SITE_URL` | `https://turnonehub.com`; Debug: `https://dev.turnonehub.com` | Where session and sign-up links open |
 | `USE_LOCAL_API` | `false` | `true` switches to `API_URL_LOCAL` |
 | `API_URL_LOCAL` | `http://localhost:5271/api` | Local backend for development |
 | `LOCAL_WS_PORT` (or `WEBSOCKET_PORT`) | `8080` | Port of the LAN server for phones |

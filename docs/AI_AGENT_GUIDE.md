@@ -3,7 +3,7 @@
 Hello AI Assistant! Welcome to the Turn One Link codebase. Use this document to quickly orient yourself.
 
 ## What is this project?
-Turn One Link is a Windows desktop application (WPF / C# / .NET 9) that reads telemetry data from sim racing games (like Assetto Corsa Competizione) via Windows shared memory, serializes it to JSON, and streams it over a WebSocket to a cloud backend. 
+Turn One Link is a Windows desktop application (WPF / C# / .NET 10) that reads telemetry data from sim racing games (like Assetto Corsa Competizione) via Windows shared memory, serializes it to JSON, and streams it over a WebSocket to a cloud backend. 
 
 ## Where to find things:
 

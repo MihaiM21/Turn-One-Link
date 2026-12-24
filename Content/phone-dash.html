@@ -82,7 +82,8 @@
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && keepAwake());
 
   function render(d) {
-    const delta = d.lap?.deltaMs;
+    // Against your own best lap once there is one. Until then the sim's figure, where 0 means it has none.
+    const delta = d.delta?.source === "trace" ? d.delta.ms : d.lap?.deltaMs || null;
     if (typeof delta === "number" && d.lap?.bestMs > 0) {
       $("delta").textContent = (delta > 0 ? "+" : "") + (delta / 1000).toFixed(2);
       $("delta").style.color = delta > 0 ? "var(--bad)" : "var(--good)";

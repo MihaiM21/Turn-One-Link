@@ -47,6 +47,10 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
     // ---- v2 state: lap timing (see AccLapTracker for why laps are cut on completedLaps) ----
     private AccLapTracker? _lapTracker;
 
+    // Positions count from the timing line; ACC's own don't on every track.
+    private readonly AccTimingLine _line = new();
+    private string? _lineTrack;
+
     public AccTelemetrySourceAdapter(string sourceName = "acc")
     {
         _sourceName = sourceName;
@@ -79,6 +83,8 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
 
     private void OnRawGraphics(SPageFileGraphic g)
     {
+        g.NormalizedCarPosition = _line.FromLine(g.NormalizedCarPosition, g.iCurrentTime, _lastPhysics?.SpeedKmh ?? 0,
+            g.IsInPit != 0 || g.IsInPitLane != 0, LookupTrackLength());
         _lastGraphics = g;
         GraphicsUpdated?.Invoke(MapGraphics(g));
 
@@ -94,6 +100,11 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
     private void OnRawStatic(SPageFileStatic s)
     {
         _lastStatic = s;
+        if (s.Track != _lineTrack)
+        {
+            _lineTrack = s.Track;
+            _line.Reset();
+        }
         StaticInfoUpdated?.Invoke(MapStatic(s));
         TryEmitSessionInfo();
     }

@@ -1,6 +1,6 @@
 # Sim Telemetry Protocol v2 (Link → backend)
 
-> The sim-neutral wire format Turn One Link uses to stream telemetry to `wss://backend.t1f1.com/api/ws/telemetry`. Replaces the ACC-shaped `physics` / `graphics` / `static` frames of v1 (which remain accepted). This is the contract the Link adapters (ACC, AC, iRacing, F1 25/26), the backend ingestion (`TelemetryIngestionService`), the lap processor and the client mirror (`lib/simracing/protocol.ts`) all implement. Change it here first.
+> The sim-neutral wire format Turn One Link uses to stream telemetry to `wss://backend.turnonehub.com/api/ws/telemetry`. Replaces the ACC-shaped `physics` / `graphics` / `static` frames of v1 (which remain accepted). This is the contract the Link adapters (ACC, AC, iRacing, F1 25/26), the backend ingestion (`TelemetryIngestionService`), the lap processor and the client mirror (`lib/simracing/protocol.ts`) all implement. Change it here first.
 
 Source of truth for channel keys/units/plan gating: `turn-one-backend/Domain/Telemetry/ChannelRegistry.cs`.
 

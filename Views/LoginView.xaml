@@ -119,7 +119,7 @@
             <TextBlock HorizontalAlignment="Center" Margin="0,14,0,0">
                 <Run Text="Don't have an account? " Foreground="{StaticResource TextSecondaryBrush}"
                      FontFamily="Segoe UI" FontSize="12"/>
-                <Hyperlink x:Name="SignUpLink" NavigateUri="https://turnonehub.com"
+                <Hyperlink x:Name="SignUpLink" 
                            Foreground="{StaticResource AccentBrush}"
                            TextDecorations="None">
                     <Run Text="Sign up" FontFamily="Segoe UI" FontSize="12"/>

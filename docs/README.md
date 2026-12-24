@@ -69,7 +69,7 @@ The development of Turn One Link is divided into five strategic phases:
 ---
 
 ## Tech Stack
-* **Language:** C# / .NET 9
+* **Language:** C# / .NET 10
 * **UI Framework:** WPF (Windows Presentation Foundation)
 * **Networking:** WebSockets (raw `System.Net.WebSockets` over a `TcpListener`-based manual HTTP upgrade handshake — see `Services/LocalWebSocketServer.cs`)
 * **Data Format:** JSON

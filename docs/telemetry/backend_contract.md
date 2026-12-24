@@ -2,7 +2,7 @@
 
 > **Superseded by protocol v2** — see [`backend_contract_v2.md`](./backend_contract_v2.md). v1 frames (`physics`/`graphics`/`static`) are still accepted by the backend for old clients, but new adapters must emit v2 `tick` frames. The canonical copy of the v2 spec lives in the Turn One monorepo at `docs/architecture/sim-telemetry-protocol-v2.md`.
 
-The Turn One Link client sends a rich, sessionised telemetry stream over the `wss://backend.t1f1.com/api/ws/telemetry` endpoint.
+The Turn One Link client sends a rich, sessionised telemetry stream over the `wss://backend.turnonehub.com/api/ws/telemetry` endpoint.
 
 ## 1. Message Envelope
 
@@ -142,7 +142,7 @@ CREATE INDEX ix_sessions_status      ON telemetry_sessions (status) WHERE status
 
 To let the website watch live telemetry, the backend needs a **read** WebSocket endpoint:
 ```
-GET wss://backend.t1f1.com/api/ws/telemetry/subscribe?sessionId=<id>
+GET wss://backend.turnonehub.com/api/ws/telemetry/subscribe?sessionId=<id>
 ```
 
 On connect, send the most recent `session_start` + `static` so late joiners see metadata. Then forward every subsequent frame with that `sessionId` until `session_end`.

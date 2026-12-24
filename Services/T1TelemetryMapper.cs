@@ -114,6 +114,17 @@ public static class T1TelemetryMapper
     private static bool _hasGraphics;
     private static bool _hasStatic;
 
+    /// <summary>Forgets what the last sim sent.</summary>
+    public static void Reset()
+    {
+        _hasPhysics = _hasGraphics = _hasStatic = false;
+        _lastPhysics = default;
+        _lastGraphics = default;
+        _lastStatic = default;
+        _lastDelta = null;
+        _lastFuel = null;
+    }
+
     public static void UpdatePhysics(T1PhysicsFrame p)
     {
         _lastPhysics = p;

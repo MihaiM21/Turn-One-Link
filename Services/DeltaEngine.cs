@@ -39,6 +39,11 @@ public sealed class DeltaEngine
     // mid-lap (out-laps, joining a session mid-lap) are incomplete.
     private const float CompleteTraceStartPos = 0.05f;
 
+    // ACC restarts the lap clock at the line a moment before it moves the lap counter. For this long the two may
+    // disagree; when the counter hasn't followed by then, what ended was an out-lap.
+    private const int LateCounterMs = 2_000;
+    private const int LapClockResetMs = 5_000;
+
     private readonly List<(float Pos, int TimeMs)> _currentTrace = new(2048);
     private List<(float Pos, int TimeMs)>? _bestTrace;
     private int _bestTraceLapMs;
@@ -46,6 +51,8 @@ public sealed class DeltaEngine
     private float _lastRecordedPos = -1f;
     private int _lastCompletedLaps = -1;
     private bool _currentLapDirty;
+    private int _lastLapClockMs;
+    private bool _isWaitingForCounter;
 
     private DeltaSnapshot? _snapshot;
 
@@ -86,6 +93,7 @@ public sealed class DeltaEngine
         }
         else if (completedLaps > _lastCompletedLaps)
         {
+            _isWaitingForCounter = false;
             // Lap boundary. Dirty-marking for the *new* lap happens below, so
             // the flags evaluated here still describe the lap just completed.
             CompleteLap(lastLapMs, lapCountDelta: completedLaps - _lastCompletedLaps);
@@ -96,6 +104,20 @@ public sealed class DeltaEngine
             // Lap counter went backwards — session restart. Void the lap.
             StartNewLap(dirty: true);
             _lastCompletedLaps = completedLaps;
+            _isWaitingForCounter = false;
+        }
+        else if (_lastLapClockMs - currentLapMs > LapClockResetMs)
+        {
+            _isWaitingForCounter = true;
+        }
+        _lastLapClockMs = currentLapMs;
+
+        if (_isWaitingForCounter)
+        {
+            // Nothing is known yet about the lap this sample belongs to, and the one before is still to be judged.
+            if (currentLapMs < LateCounterMs) return;
+            _isWaitingForCounter = false;
+            StartNewLap(dirty: false);
         }
 
         if (!currentLapValid || inPitLane)
@@ -139,6 +161,8 @@ public sealed class DeltaEngine
         _lastRecordedPos = -1f;
         _lastCompletedLaps = -1;
         _currentLapDirty = false;
+        _lastLapClockMs = 0;
+        _isWaitingForCounter = false;
         _snapshot = null;
     }
 

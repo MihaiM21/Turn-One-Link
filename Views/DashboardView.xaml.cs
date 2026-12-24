@@ -449,9 +449,7 @@ public partial class DashboardView : UserControl
 
     private void OpenSessionsFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        var sessionsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TurnOneLink", "sessions");
+        var sessionsDir = AppPaths.SessionLogsDir;
         try
         {
             Directory.CreateDirectory(sessionsDir);

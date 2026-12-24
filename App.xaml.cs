@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using DotNetEnv;
+using Turn_One_Link.Services;
 using Application = System.Windows.Application;
 
 namespace Turn_One_Link;
@@ -10,6 +11,7 @@ public partial class App : Application
 {
     private System.Windows.Forms.NotifyIcon _trayIcon = null!;
     private bool _highResTimerActive;
+    private SingleInstance? _instance;
 
     [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")] private static extern uint TimeBeginPeriod(uint uMilliseconds);
     [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")] private static extern uint TimeEndPeriod(uint uMilliseconds);
@@ -42,6 +44,16 @@ public partial class App : Application
         }
 
         base.OnStartup(e);
+
+        // Only one per user. After "change the port" the old one is still closing, so give it a moment.
+        var patience = e.Args.Contains(SingleInstance.AfterExit) ? TimeSpan.FromSeconds(15) : TimeSpan.Zero;
+        _instance = SingleInstance.TryClaim(AppPaths.DataFolder, patience);
+        if (_instance == null)
+        {
+            Shutdown();
+            return;
+        }
+        _instance.OnAskedToShow(() => Dispatcher.InvokeAsync(ShowMainWindow));
 
         DispatcherUnhandledException += (_, args) => CrashReporting.Capture(args.Exception);
 
@@ -84,6 +96,7 @@ public partial class App : Application
         ((MainWindow)MainWindow!).PrepareExit();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _instance?.Dispose();
         Shutdown();
     }
 

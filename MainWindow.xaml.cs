@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Net;
-using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -293,19 +291,7 @@ public partial class MainWindow : Window
         return int.TryParse(envPort, out int p) ? p : 8080;
     }
 
-    private static string GetLocalIpAddress()
-    {
-        try
-        {
-            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-            socket.Connect("8.8.8.8", 80);
-            return ((IPEndPoint)socket.LocalEndPoint!).Address.ToString();
-        }
-        catch
-        {
-            return "localhost";
-        }
-    }
+    private static string GetLocalIpAddress() => LanAddress.Find();
 
     // ── Auth ──────────────────────────────────────────────────────────────────
 
@@ -401,7 +387,7 @@ public partial class MainWindow : Window
                 _ => PendingBrush,
             };
             var url = Services.Upload.SessionRowText.HasWebPage(e)
-                ? new Uri($"https://turnonehub.com/simracing/sessions/{e.SessionId}")
+                ? Hub.SessionPage(e.SessionId)
                 : null;
             return new Views.DashboardView.SessionRow(
                 Services.Upload.SessionRowText.Title(e), Services.Upload.SessionRowText.Detail(e), state, brush, url);
@@ -448,7 +434,7 @@ public partial class MainWindow : Window
         // Relaunch the current executable, then exit (ExitApp runs PrepareExit once).
         var exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
         if (!string.IsNullOrEmpty(exe))
-            System.Diagnostics.Process.Start(exe);
+            System.Diagnostics.Process.Start(exe, SingleInstance.AfterExit);
         ((App)Application.Current).ExitApp();
     }
 
@@ -503,6 +489,7 @@ public partial class MainWindow : Window
         _telemetryActive = true;
         _telemetry = source;
         _activeSourceName = sourceName;
+        T1TelemetryMapper.Reset(); // the last sim's values must not show for this one
 
         _streaming?.Dispose();
         _streaming = new TelemetryStreamingService(
@@ -679,11 +666,7 @@ public partial class MainWindow : Window
             _dashboardView?.UpdateLiveTelemetry(
                 p.SpeedKmh, p.Gear, p.Rpm, _lastMaxRpm, p.Gas, p.Brake);
 
-            if (_dashboardView != null && DateTime.UtcNow - _lastConsoleLog > TimeSpan.FromMilliseconds(250))
-            {
-                _lastConsoleLog = DateTime.UtcNow;
-                _dashboardView.AddConsoleLog($"[PHYSICS] Spd:{p.SpeedKmh:F1} | RPM:{p.Rpm} | Gear:{p.Gear} | Gas:{p.Gas:F2} | Brake:{p.Brake:F2}");
-            }
+            LogSample($"[PHYSICS] Spd:{p.SpeedKmh:F1} | RPM:{p.Rpm} | Gear:{p.Gear} | Gas:{p.Gas:F2} | Brake:{p.Brake:F2}");
         };
 
         telemetry.GraphicsUpdated += g =>
@@ -696,11 +679,7 @@ public partial class MainWindow : Window
             BroadcastT1Frame();
             _sessionLogger.OnGraphics(g, _deltaEngine.GetSnapshot(), _fuelManager.GetSnapshot());
 
-            if (_dashboardView != null && DateTime.UtcNow - _lastConsoleLog > TimeSpan.FromMilliseconds(250))
-            {
-                _lastConsoleLog = DateTime.UtcNow;
-                _dashboardView.AddConsoleLog($"[GRAPHICS] Lap:{g.CompletedLaps} | Pos:{g.Position} | Status:{g.Status} | Time:{g.CurrentTimeText}");
-            }
+            LogSample($"[GRAPHICS] Lap:{g.CompletedLaps} | Pos:{g.Position} | Status:{g.Status} | Time:{g.CurrentTimeText}");
         };
 
         telemetry.StaticInfoUpdated += s =>
@@ -709,6 +688,15 @@ public partial class MainWindow : Window
             if (s.MaxRpm > 0) _lastMaxRpm = s.MaxRpm;
             _dashboardView?.AddConsoleLog($"[STATIC] Track:{s.Track} | Car:{s.CarModel} | Driver:{s.PlayerName} {s.PlayerSurname}");
         };
+    }
+
+    /// <summary>What the sim is sending, four times a second. For developers only: it would bury the messages meant for the driver.</summary>
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void LogSample(string line)
+    {
+        if (_dashboardView == null || DateTime.UtcNow - _lastConsoleLog < TimeSpan.FromMilliseconds(250)) return;
+        _lastConsoleLog = DateTime.UtcNow;
+        _dashboardView.AddConsoleLog(line);
     }
 
     private void BroadcastT1Frame()

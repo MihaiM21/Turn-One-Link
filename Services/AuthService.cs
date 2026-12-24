@@ -46,9 +46,8 @@ public class AuthService
         }
         else
         {
-            Console.WriteLine("Using production API endpoint.");
             _apiBaseUrl = NormalizeBaseUrl(apiBaseUrl ?? Environment.GetEnvironmentVariable("API_URL"))
-                          ?? "https://backend.t1f1.com/api";
+                          ?? Hub.DefaultApiUrl;
         }
         
         Console.WriteLine($"Using API endpoint {_apiBaseUrl}");
