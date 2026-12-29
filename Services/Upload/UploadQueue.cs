@@ -9,21 +9,40 @@ using System.Text.Json;
 
 namespace Turn_One_Link.Services.Upload;
 
-public enum UploadState { Waiting, Uploading, Uploaded, Failed }
+public enum UploadState { Waiting, Uploading, Uploaded, Failed, NotAccepted }
+
+/// <summary>Whether laps get to the Hub. Anything but <see cref="Ok"/> means they are waiting on this PC.</summary>
+public enum UploadHealth { NotCheckedYet, Ok, Waiting, SignInNeeded, UpdateNeeded }
+
+/// <summary>Where a session's laps are: on the Hub, still in the outbox, or refused by the Hub and kept aside.</summary>
+public sealed record UploadProgress(string SessionId, UploadState State, int Sent, int Waiting, int Refused)
+{
+    public string ShortId => SessionId.Length > 8 ? SessionId[..8] : SessionId;
+}
 
 /// <summary>
 /// Sends the outbox to the Hub (HCR-007, LF-12): each lap file as soon as it lands, then the session's
 /// <c>end.json</c>. Survives restarts (the outbox is on disk), retries with back-off while offline,
 /// and treats every response deliberately:
-/// 2xx → done · 409/422 → rejected (moved aside, never retried) · 401 → wait for sign-in ·
-/// anything else → retry later.
+/// 2xx → done · 400/409/413/422 → refused (kept in <c>refused</c> next to the outbox, never sent again) ·
+/// 401 → renew the token, or wait for sign-in · 426 → wait for the update · no answer or a Hub in trouble →
+/// try everything later · any other error → try this lap later, after the ones that do get through.
 /// </summary>
 public sealed class UploadQueue : IDisposable
 {
     private static readonly TimeSpan MinBackoff = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
 
+    /// <summary>Errors in a row, in a session or over sessions, after which a pass leaves the rest for later.</summary>
+    private const int GiveUpAfter = 3;
+
+    /// <summary>Sessions whose refused laps are kept.</summary>
+    private const int MaxRefusedSessions = 10;
+
     private readonly string _outboxDir;
+    private readonly string _refusedDir;
+    // Sessions and laps the Hub had an error with. They go last, so they never hold up the others.
+    private readonly HashSet<string> _troubled = new();
     private readonly AuthService _auth;
     private readonly HttpClient _http;
     private readonly Func<bool> _uploadsAllowed;
@@ -33,19 +52,26 @@ public sealed class UploadQueue : IDisposable
     private Task? _loop;
     private TimeSpan _backoff = MinBackoff;
 
-    /// <summary>(sessionId, state, laps sent, laps waiting) whenever a session's upload state changes.</summary>
-    public event Action<string, UploadState, int, int>? SessionStateChanged;
+    /// <summary>Whenever a session's upload state changes.</summary>
+    public event Action<UploadProgress>? SessionStateChanged;
+
+    /// <summary>After every pass over the outbox, also when nothing changed.</summary>
+    public event Action<UploadHealth>? HealthChecked;
 
     public UploadQueue(string outboxDir, AuthService auth, Func<bool>? uploadsAllowed = null,
         Action<string>? log = null, HttpMessageHandler? handler = null)
     {
         _outboxDir = outboxDir;
+        _refusedDir = RefusedDir(outboxDir);
         _auth = auth;
         _uploadsAllowed = uploadsAllowed ?? (() => true);
         _log = log;
         _http = handler == null ? new HttpClient() : new HttpClient(handler);
         _http.Timeout = TimeSpan.FromSeconds(30);
     }
+
+    /// <summary>Where refused laps are kept for a problem report.</summary>
+    public static string RefusedDir(string outboxDir) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outboxDir))!, "refused");
 
     public void Start() => _loop ??= Task.Run(() => LoopAsync(_cts.Token));
 
@@ -78,63 +104,130 @@ public sealed class UploadQueue : IDisposable
         }
     }
 
-    /// <summary>One pass over the outbox. True when everything that could be sent was sent.</summary>
-    public async Task<bool> DrainOnceAsync(CancellationToken token = default)
-    {
-        if (!Directory.Exists(_outboxDir)) return true;
-        if (!_uploadsAllowed()) return true; // the Hub asked for an update first; keep the files
-        if (!_auth.IsAuthenticated || !await _auth.EnsureFreshTokenAsync()) return true; // resumes on Kick after sign-in
+    /// <summary>One pass over the outbox. True when there is nothing left to try by itself.</summary>
+    public Task<bool> DrainOnceAsync(CancellationToken token = default) => DrainOnceAsync(tokenIsNew: false, token);
 
-        bool allDone = true;
-        foreach (var dir in Directory.GetDirectories(_outboxDir).OrderBy(Directory.GetCreationTimeUtc))
+    private async Task<bool> DrainOnceAsync(bool tokenIsNew, CancellationToken token)
+    {
+        if (!_auth.IsAuthenticated) return true; // resumes on Kick after sign-in
+        if (!_uploadsAllowed()) return Report(UploadHealth.UpdateNeeded, done: true); // keep the files until then
+        switch (await _auth.EnsureFreshTokenAsync())
+        {
+            case TokenState.SignInNeeded: return Report(UploadHealth.SignInNeeded, done: true);
+            case TokenState.Unreachable: return Report(UploadHealth.Waiting, done: false);
+        }
+        if (!Directory.Exists(_outboxDir)) return Report(UploadHealth.Ok, done: true);
+
+        var allDone = true;
+        var errorsInARow = 0;
+        var sessions = Directory.GetDirectories(_outboxDir)
+            .OrderBy(d => _troubled.Contains(d)).ThenBy(Directory.GetCreationTimeUtc).ToList();
+        foreach (var dir in sessions)
         {
             token.ThrowIfCancellationRequested();
-            var result = await DrainSessionAsync(dir, token);
-            if (result == DrainResult.Stop) return false;
-            if (result == DrainResult.Pending) allDone = false;
+            DrainResult result;
+            try
+            {
+                result = await DrainSessionAsync(dir, token);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // A file that can't be read is this session's problem only.
+                _log?.Invoke($"[UPLOAD] Session {Short(dir)}: {ex.Message}");
+                result = DrainResult.Trouble;
+            }
+
+            switch (result)
+            {
+                case DrainResult.Offline: return Report(UploadHealth.Waiting, done: false);
+                case DrainResult.UpdateNeeded: return Report(UploadHealth.UpdateNeeded, done: false);
+                case DrainResult.TokenRefused:
+                    if (tokenIsNew) return Report(UploadHealth.Waiting, done: false);
+                    _auth.RejectAccessToken(); // starting again renews it, or finds out that it can't
+                    return await DrainOnceAsync(tokenIsNew: true, token);
+                case DrainResult.Trouble:
+                    _troubled.Add(dir);
+                    allDone = false;
+                    if (++errorsInARow == GiveUpAfter) return Report(UploadHealth.Waiting, done: false);
+                    break;
+                default:
+                    _troubled.Remove(dir);
+                    errorsInARow = 0;
+                    if (result == DrainResult.Pending) allDone = false;
+                    break;
+            }
         }
-        return allDone;
+        return Report(UploadHealth.Ok, allDone);
     }
 
-    private enum DrainResult { Done, Pending, Stop }
+    private bool Report(UploadHealth health, bool done)
+    {
+        HealthChecked?.Invoke(health);
+        return done;
+    }
+
+    private enum DrainResult { Done, Pending, Trouble, Offline, TokenRefused, UpdateNeeded }
+
+    /// <summary>What an answer that isn't a success means for whatever was sent. Null: refused for good.</summary>
+    private static DrainResult? Meaning(int status) => status switch
+    {
+        400 or 409 or 413 or 422 => null,
+        401 => DrainResult.TokenRefused,
+        426 => DrainResult.UpdateNeeded,
+        0 or 408 or 429 or 502 or 503 or 504 => DrainResult.Offline,
+        _ => DrainResult.Trouble,
+    };
 
     private async Task<DrainResult> DrainSessionAsync(string dir, CancellationToken token)
     {
         var sessionId = Path.GetFileName(dir);
         var sentDir = Path.Combine(dir, "sent");
-        var laps = Directory.GetFiles(dir, "lap-*.ndjson").OrderBy(f => f).ToList();
-        int sent() => Directory.Exists(sentDir) ? Directory.GetFiles(sentDir, "lap-*.ndjson").Length : 0;
+        var refusedDir = Path.Combine(_refusedDir, sessionId);
+        var laps = Directory.GetFiles(dir, "lap-*.ndjson").OrderBy(_troubled.Contains).ThenBy(f => f).ToList();
+        var waiting = laps.Count;
 
-        if (laps.Count > 0) SessionStateChanged?.Invoke(sessionId, UploadState.Uploading, sent(), laps.Count);
+        if (laps.Count > 0) Tell(UploadState.Uploading);
 
+        var errorsInARow = 0;
         foreach (var lapFile in laps)
         {
             var status = await PostLapAsync(lapFile, token);
-            switch (status)
+            if (status is >= 200 and < 300)
             {
-                case >= 200 and < 300:
-                    MoveInto(lapFile, sentDir);
-                    break;
-                case 409 or 422 or 413 or 400:
-                    MoveInto(lapFile, Path.Combine(dir, "rejected"));
-                    _log?.Invoke($"[UPLOAD] {Path.GetFileName(lapFile)} of session {sessionId[..8]} was rejected ({status}).");
-                    break;
-                case 401:
-                    return DrainResult.Stop;
-                case 426:
-                    // The Hub refuses this build's laps (known bug fixed in a newer version): keep them for after the update.
-                    _log?.Invoke("[UPLOAD] Update Turn One Link to keep uploading — your laps are kept until then.");
-                    return DrainResult.Stop;
-                default:
-                    SessionStateChanged?.Invoke(sessionId, UploadState.Failed, sent(), laps.Count);
-                    return DrainResult.Stop; // offline / server trouble: retry the whole pass later
+                MoveInto(lapFile, sentDir);
             }
+            else if (Meaning(status) is not { } problem)
+            {
+                MoveInto(lapFile, refusedDir);
+                ForgetOldestRefused();
+                _log?.Invoke($"[UPLOAD] {Path.GetFileName(lapFile)} of session {Short(dir)} was refused ({status}). It is kept in {refusedDir}.");
+            }
+            else if (problem == DrainResult.Trouble)
+            {
+                _troubled.Add(lapFile);
+                if (++errorsInARow == GiveUpAfter) break;
+                continue;
+            }
+            else
+            {
+                Tell(problem == DrainResult.Offline ? UploadState.Failed : UploadState.Waiting);
+                return problem;
+            }
+            _troubled.Remove(lapFile);
+            errorsInARow = 0;
+            waiting--;
+        }
+
+        if (waiting > 0)
+        {
+            Tell(UploadState.Failed);
+            return DrainResult.Trouble;
         }
 
         var endFile = Path.Combine(dir, "end.json");
         if (!File.Exists(endFile))
         {
-            if (laps.Count > 0) SessionStateChanged?.Invoke(sessionId, UploadState.Waiting, sent(), 0);
+            if (laps.Count > 0) Tell(UploadState.Waiting);
             return DrainResult.Done; // session still running; more laps will come
         }
 
@@ -151,18 +244,43 @@ public sealed class UploadQueue : IDisposable
             }
             if (requeued > 0) return DrainResult.Pending;
 
-            SessionStateChanged?.Invoke(sessionId, UploadState.Uploaded, sent(), 0);
-            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
-            return DrainResult.Done;
+            return Finish(Count(sentDir) > 0 || Count(refusedDir) == 0 ? UploadState.Uploaded : UploadState.NotAccepted);
         }
-        if (endStatus is 404 or 409)
+        if (endStatus == 404 || Meaning(endStatus) is null)
         {
-            // Unknown or foreign session: nothing more the server will take; drop it.
-            _log?.Invoke($"[UPLOAD] Session {sessionId[..8]} can't be closed on the server ({endStatus}); discarding.");
-            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+            // The Hub doesn't have this session: nothing of it was accepted, it was deleted there, or it is
+            // another account's. A session without laps is one of these too.
+            _log?.Invoke($"[UPLOAD] Session {Short(dir)} isn't on Turn One ({endStatus}).");
+            return Finish(UploadState.NotAccepted);
+        }
+
+        var trouble = Meaning(endStatus)!.Value;
+        if (trouble is DrainResult.Offline or DrainResult.Trouble) Tell(UploadState.Failed);
+        return trouble;
+
+        void Tell(UploadState state) =>
+            SessionStateChanged?.Invoke(new(sessionId, state, Count(sentDir), waiting, Count(refusedDir)));
+
+        DrainResult Finish(UploadState state)
+        {
+            Tell(state);
+            try { Directory.Delete(dir, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             return DrainResult.Done;
         }
-        return endStatus == 401 ? DrainResult.Stop : DrainResult.Pending;
+    }
+
+    private static int Count(string dir) => Directory.Exists(dir) ? Directory.GetFiles(dir, "lap-*.ndjson").Length : 0;
+
+    private static string Short(string dir) => Path.GetFileName(dir) is { Length: > 8 } id ? id[..8] : Path.GetFileName(dir);
+
+    private void ForgetOldestRefused()
+    {
+        foreach (var old in Directory.GetDirectories(_refusedDir).OrderByDescending(Directory.GetLastWriteTimeUtc).Skip(MaxRefusedSessions))
+        {
+            try { Directory.Delete(old, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private async Task<int> PostLapAsync(string path, CancellationToken token)

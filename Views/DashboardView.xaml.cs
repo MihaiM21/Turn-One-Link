@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Turn_One_Link.Services;
+using Turn_One_Link.Services.Upload;
 using UserControl = System.Windows.Controls.UserControl;
 using Color = System.Windows.Media.Color;
 using Key = System.Windows.Input.Key;
@@ -30,7 +31,6 @@ public partial class DashboardView : UserControl
     {
         InitializeComponent();
         ApplySimStatus(SimStatus.Disconnected, null);
-        ApplyServerStatus(false);
         ApplyLocalDeviceCount(0);
 
         // Initialise toggles from persisted settings (suppress Changed events while setting)
@@ -56,6 +56,8 @@ public partial class DashboardView : UserControl
         SendCrashReportsToggle.IsChecked     = _settings.SendCrashReports;
         F1ConsoleToggle.IsChecked            = _settings.F1ConsoleMode;
         LiveStreamingToggle.IsChecked        = _settings.LiveStreaming;
+        if (_settings.LiveStreaming) _live = TelemetryConnectionState.Disconnected;
+        ShowServerCard();
 
         ShowTelemetryToggle.Checked         += SettingsToggle_Changed;
         ShowConsoleToggle.Checked           += SettingsToggle_Changed;
@@ -130,25 +132,6 @@ public partial class DashboardView : UserControl
         catch (System.ComponentModel.Win32Exception) { }
     }
 
-    private void SetServerSubText(string? text)
-    {
-        var visible = !string.IsNullOrEmpty(text);
-        ServerSubText.Text = text ?? "";
-        if ((ServerSubText.Visibility == Visibility.Visible) == visible) return;
-        ServerSubText.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        RequestResize();
-    }
-
-    /// <summary>Server card when live streaming is off: uploads still work.</summary>
-    public void ShowLiveOff()
-    {
-        ServerStatusDot.Fill   = _connectedBrush;
-        ServerGlowDot.Fill     = _connectedBrush;
-        ServerStatusLabel.Text = "Uploads on";
-        ServerStatusText.Text  = "Live streaming off";
-        SetServerSubText("Laps upload after each lap.");
-    }
-
     public bool F1ConsoleMode => _settings.F1ConsoleMode;
 
     /// <summary>Shows why no telemetry is arriving (null hides the hint).</summary>
@@ -178,41 +161,44 @@ public partial class DashboardView : UserControl
 
     // ── Server Status ─────────────────────────────────────────────────────────
 
-    public void ApplyServerStatus(bool connected)
-    {
-        var brush = connected ? _connectedBrush : _disconnectedBrush;
+    private TelemetryConnectionState? _live;
+    private UploadHealth _uploads;
+    private ServerCardText? _serverCard;
 
-        ServerStatusDot.Fill   = brush;
-        ServerGlowDot.Fill     = brush;
-        ServerStatusLabel.Text = connected ? "Online" : "Offline";
-        ServerStatusText.Text  = connected ? "Connected" : "Disconnected";
-        SetServerSubText(null);
+    /// <summary>The live connection; null while live streaming is off.</summary>
+    public void SetLiveState(TelemetryConnectionState? state)
+    {
+        _live = state;
+        ShowServerCard();
     }
 
-    public void ApplyServerState(TelemetryConnectionState state)
+    /// <summary>What the upload queue found on its last pass.</summary>
+    public void SetUploadHealth(UploadHealth health)
     {
-        SolidColorBrush brush;
-        string label, text, sub;
-        switch (state)
+        _uploads = health;
+        ShowServerCard();
+    }
+
+    private void ShowServerCard()
+    {
+        var card = ServerCardText.For(_live, _uploads);
+        if (card == _serverCard) return;
+        _serverCard = card;
+
+        var brush = card.Light switch
         {
-            case TelemetryConnectionState.Connected:
-                brush = _connectedBrush;    label = "Online";       text = "Streaming live";
-                sub = "Spectators and overlays see you now. Laps upload after each lap."; break;
-            case TelemetryConnectionState.Connecting:
-                brush = _connectingBrush;   label = "Connecting";   text = "Connecting…";
-                sub = "Laps are saved on this PC meanwhile."; break;
-            case TelemetryConnectionState.Reconnecting:
-                brush = _connectingBrush;   label = "Reconnecting"; text = "Reconnecting…";
-                sub = "Laps are saved on this PC meanwhile."; break;
-            default:
-                brush = _disconnectedBrush; label = "Offline";      text = "Not connected";
-                sub = "Laps are saved on this PC and upload when you're back online."; break;
-        }
+            ServerCardText.Tone.Good => _connectedBrush,
+            ServerCardText.Tone.Busy => _connectingBrush,
+            _                        => _disconnectedBrush,
+        };
         ServerStatusDot.Fill   = brush;
         ServerGlowDot.Fill     = brush;
-        ServerStatusLabel.Text = label;
-        ServerStatusText.Text  = text;
-        SetServerSubText(sub);
+        ServerStatusLabel.Text = card.Label;
+        ServerStatusText.Text  = card.Title;
+        ServerSubText.Text     = card.Detail ?? "";
+        ServerSubText.Visibility     = card.Detail != null ? Visibility.Visible : Visibility.Collapsed;
+        SignInAgainButton.Visibility = card.AskToSignIn ? Visibility.Visible : Visibility.Collapsed;
+        RequestResize();
     }
 
     // ── Local Server ──────────────────────────────────────────────────────────

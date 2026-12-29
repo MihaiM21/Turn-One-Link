@@ -58,15 +58,22 @@ public partial class MainWindow : Window
             uploadsAllowed: () => _updates?.UploadsAccepted ?? true,
             log: msg => _dashboardView?.AddConsoleLog(msg));
         _recorder.OutboxChanged += _ => _uploads.Kick();
+        _recorder.EndLeftOpen(_history.Entries);
+        _history.EndLeftOpen();
         _history.Changed += () => Dispatcher.InvokeAsync(RefreshSessions);
-        _uploads.SessionStateChanged += (id, state, _, _) => _history.UploadChanged(id, state);
-        _uploads.SessionStateChanged += (id, state, sent, waiting) =>
-            _dashboardView?.AddConsoleLog(state switch
-            {
-                Services.Upload.UploadState.Uploaded => $"[UPLOAD] Session {id[..8]}: all {sent} laps uploaded.",
-                Services.Upload.UploadState.Failed => $"[UPLOAD] Session {id[..8]}: offline — {waiting} laps waiting, will retry.",
-                _ => $"[UPLOAD] Session {id[..8]}: {sent} uploaded, {waiting} waiting.",
-            });
+        _uploads.SessionStateChanged += p => _history.UploadChanged(p.SessionId, p.State, p.Refused);
+        _uploads.SessionStateChanged += p => _dashboardView?.AddConsoleLog(
+            $"[UPLOAD] Session {p.ShortId}: {p.Sent} uploaded, {p.Waiting} waiting" +
+            (p.Refused > 0 ? $", {p.Refused} refused" : "") +
+            (p.State == Services.Upload.UploadState.Failed ? ". Trying again later." : "."));
+        _uploads.HealthChecked += health => Dispatcher.InvokeAsync(() =>
+        {
+            _dashboardView?.SetUploadHealth(health);
+            if (_dashboardView?.LiveStreaming != false) return;
+            _serverConnected = health == Services.Upload.UploadHealth.Ok;
+            UpdateAccentMark();
+        });
+        _auth.SignInNeeded += _uploads.Kick; // the next pass says so on the dashboard; recording goes on
         _uploads.Start();
 
         _healthTimer.Tick += (_, _) => UpdateTelemetryHealth();
@@ -113,7 +120,8 @@ public partial class MainWindow : Window
         if (restored)
         {
             ShowDashboard();
-            _uploads.Kick(); // send whatever an earlier run left in the outbox
+            await _auth.CheckSignInAsync();
+            _uploads.Kick(); // send whatever an earlier run left in the outbox, or say why not
         }
         else
             ShowLogin(error);
@@ -121,6 +129,7 @@ public partial class MainWindow : Window
 
     public void PrepareExit()
     {
+        if (_isExiting) return;
         _isExiting = true;
         _updates?.Dispose();
         _uploads.Dispose(); // anything not sent stays in the outbox for the next launch
@@ -242,7 +251,6 @@ public partial class MainWindow : Window
 
         MainContent.Content = _dashboardView;
         RefreshSessions();
-        if (!_dashboardView.LiveStreaming) _dashboardView.ShowLiveOff();
         _connection.F1ConsoleMode = _dashboardView.F1ConsoleMode;
         _dashboardView.F1ConsoleModeChanged += on =>
         {
@@ -511,9 +519,7 @@ public partial class MainWindow : Window
         else
         {
             _ = _streaming.StopAsync();
-            _serverConnected = true;
-            UpdateAccentMark();
-            _dashboardView?.ShowLiveOff();
+            _dashboardView?.SetLiveState(null);
         }
         source.Start();
     }
@@ -542,6 +548,7 @@ public partial class MainWindow : Window
             _fuelManager.Reset();
             _sessionLogger.OnSessionStarted(info);
             _recorder.OnSessionStarted(info.SessionId);
+            _uploads.Kick(); // finds out now, not after the first lap, that the sign-in or the connection is gone
             streaming.SetActiveSession(info.SessionId);
             // v1 session_start (ACC-shaped) only goes out under PROTOCOL_V1; the v2 shape is
             // emitted separately from SessionInfoReadyV2 once the richer T1SessionInfo arrives.
@@ -604,22 +611,13 @@ public partial class MainWindow : Window
     {
         streaming.ConnectionStateChanged -= OnConnectionStateChanged;
         streaming.ConnectionStateChanged += OnConnectionStateChanged;
-        streaming.ReauthRequired         -= OnReauthRequired;
-        streaming.ReauthRequired         += OnReauthRequired;
 
         void OnConnectionStateChanged(TelemetryConnectionState s) =>
             Dispatcher.Invoke(() =>
             {
                 _serverConnected = s == TelemetryConnectionState.Connected;
                 UpdateAccentMark();
-                _dashboardView?.ApplyServerState(s);
-            });
-
-        void OnReauthRequired() =>
-            Dispatcher.Invoke(() =>
-            {
-                _dashboardView?.AddConsoleLog("[AUTH] Session expired, please sign in again.");
-                OnSignOut();
+                _dashboardView?.SetLiveState(s);
             });
     }
 

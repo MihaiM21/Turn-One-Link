@@ -35,7 +35,9 @@ public static class SessionRowText
         if (e.Laps == 0) return ("No laps", Tone.Muted);
         return e.Upload switch
         {
+            UploadState.Uploaded when e.Refused > 0 => (e.Refused == 1 ? "1 lap refused" : $"{e.Refused} laps refused", Tone.Problem),
             UploadState.Uploaded => ("Uploaded", Tone.Done),
+            UploadState.NotAccepted => ("Not uploaded", Tone.Problem),
             UploadState.Uploading => ("Uploading…", Tone.Busy),
             UploadState.Failed => ("Retrying", Tone.Problem),
             _ => ("Queued", Tone.Busy),

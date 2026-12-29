@@ -13,7 +13,7 @@ namespace Turn_One_Link.Services;
 /// </summary>
 public static class DiagnosticsBundle
 {
-    /// <summary>Newest session folders from the outbox included when telemetry is allowed.</summary>
+    /// <summary>Newest session folders, still waiting or refused by the Hub, included when telemetry is allowed.</summary>
     public const int MaxSessions = 2;
 
     /// <summary>Only the end of the debug log goes in; that's where the problem is.</summary>
@@ -72,19 +72,18 @@ public static class DiagnosticsBundle
 
         if (includeTelemetry)
         {
-            var outbox = Path.Combine(dataDir, "outbox");
-            if (Directory.Exists(outbox))
+            var newest = new[] { "outbox", "refused" }
+                .Select(name => Path.Combine(dataDir, name))
+                .Where(Directory.Exists)
+                .SelectMany(Directory.GetDirectories)
+                .OrderByDescending(Directory.GetLastWriteTimeUtc)
+                .Take(MaxSessions);
+            foreach (var session in newest)
             {
-                var newest = Directory.GetDirectories(outbox)
-                    .OrderByDescending(Directory.GetLastWriteTimeUtc)
-                    .Take(MaxSessions);
-                foreach (var session in newest)
+                foreach (var file in Directory.GetFiles(session, "*", SearchOption.AllDirectories))
                 {
-                    foreach (var file in Directory.GetFiles(session, "*", SearchOption.AllDirectories))
-                    {
-                        var relative = Path.GetRelativePath(dataDir, file).Replace('\\', '/');
-                        AddFile(zip, file, relative);
-                    }
+                    var relative = Path.GetRelativePath(dataDir, file).Replace('\\', '/');
+                    AddFile(zip, file, relative);
                 }
             }
         }

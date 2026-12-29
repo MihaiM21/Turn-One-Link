@@ -19,3 +19,9 @@ Since the test builds:
 - The full telemetry log is off unless you want it: it wrote about 10 MB a minute.
 - The address for the phone and for consoles is the one on your home network, also with a VPN on.
 - Opening Link twice shows the one that is already running.
+- Starting without a connection, or while Turn One restarts, no longer signs you out. Link opens and records at once.
+- When your sign-in ends while Link runs, it says so and keeps recording. The laps go up after you sign in again.
+- A lap Turn One doesn't accept stays on your PC and the session says so, instead of "Uploaded".
+- One lap Turn One has trouble with no longer holds up the ones after it.
+- A session that was open when Windows shut down, or when Link was closed by force, is finished at the next start.
+- Waiting for a sim takes far less of the processor: about 1% of one core instead of 25%.

@@ -1,5 +1,7 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
 using Turn_One_Link.Services;
@@ -101,7 +103,7 @@ public class DevicePairingTests
     {
         var (auth, server, _) = await PairedAsync(DateTimeOffset.UtcNow.AddMinutes(14));
 
-        (await auth.EnsureFreshTokenAsync()).Should().BeTrue();
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.Ready);
         server.Calls.Should().BeEmpty();
     }
 
@@ -113,7 +115,7 @@ public class DevicePairingTests
             ? Json(HttpStatusCode.OK, Tokens("access-2", "device-2", DateTimeOffset.UtcNow.AddMinutes(15)))
             : new HttpResponseMessage(HttpStatusCode.NotFound);
 
-        (await auth.EnsureFreshTokenAsync()).Should().BeTrue();
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.Ready);
 
         auth.AccessToken.Should().Be("access-2");
         saved.Should().ContainSingle().Which.DeviceToken.Should().Be("device-2");
@@ -125,8 +127,112 @@ public class DevicePairingTests
     {
         var (auth, server, _) = await PairedAsync(DateTimeOffset.UtcNow.AddSeconds(30));
         server.Handle = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        var asked = 0;
+        auth.SignInNeeded += () => asked++;
 
-        (await auth.EnsureFreshTokenAsync()).Should().BeFalse();
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.SignInNeeded);
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.SignInNeeded);
+
+        asked.Should().Be(1);
+        server.Calls.Should().ContainSingle("the Hub has already said no");
+    }
+
+    [Fact]
+    public async Task Offline_With_An_Expired_Token_Is_Not_The_End_Of_The_Sign_In()
+    {
+        var (auth, server, _) = await PairedAsync(DateTimeOffset.UtcNow.AddMinutes(-5));
+        server.Handle = _ => throw new HttpRequestException("offline");
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.Unreachable);
+
+        server.Handle = _ => Json(HttpStatusCode.OK, Tokens("access-2", "device-2", DateTimeOffset.UtcNow.AddMinutes(15)));
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.Ready);
+    }
+
+    // ── Starting Link again ──────────────────────────────────────────────────
+
+    private static (AuthService Auth, FakeServer Server, Func<bool> Cleared) Saved(TimeSpan tokenLeft, Func<Task<StoredAuthState?>>? load = null, bool diskIsFull = false)
+    {
+        var server = new FakeServer();
+        var cleared = false;
+        var auth = new AuthService("https://api.test/api", server)
+        {
+            LoadState = load ?? (() => Task.FromResult<StoredAuthState?>(
+                new("d@t.t", "driver", "access-1", DateTimeOffset.UtcNow + tokenLeft, "device-1"))),
+            SaveState = _ => diskIsFull ? throw new IOException("disk full") : Task.CompletedTask,
+            ClearState = () => cleared = true,
+        };
+        return (auth, server, () => cleared);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    public async Task Starting_While_The_Hub_Is_Out_Of_Reach_Keeps_The_Driver_Signed_In(HttpStatusCode? answer)
+    {
+        var (auth, server, cleared) = Saved(TimeSpan.FromHours(-8));
+        server.Handle = _ => answer is { } status ? new HttpResponseMessage(status) : throw new HttpRequestException("offline");
+
+        (await auth.TryRestoreSessionAsync()).Should().Be((true, (string?)null));
+        server.Calls.Should().BeEmpty("recording doesn't wait for the Hub");
+        (await auth.CheckSignInAsync()).Should().Be(TokenState.Unreachable);
+
+        auth.IsAuthenticated.Should().BeTrue();
+        auth.CurrentSession!.DisplayName.Should().Be("driver");
+        cleared().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Starting_After_The_Device_Was_Removed_On_The_Website_Asks_To_Sign_In()
+    {
+        var (auth, server, _) = Saved(TimeSpan.FromHours(-8));
+        server.Handle = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        var asked = 0;
+        auth.SignInNeeded += () => asked++;
+
+        await auth.TryRestoreSessionAsync();
+
+        (await auth.CheckSignInAsync()).Should().Be(TokenState.SignInNeeded);
+        asked.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task An_Access_Token_The_Hub_No_Longer_Takes_Is_Renewed_Before_Asking_To_Sign_In()
+    {
+        var (auth, server, cleared) = Saved(TimeSpan.FromMinutes(10));
+        server.Handle = r => r.RequestUri!.AbsolutePath == "/api/devices/token/refresh"
+            ? Json(HttpStatusCode.OK, Tokens("access-2", "device-2", DateTimeOffset.UtcNow.AddMinutes(15)))
+            : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+
+        await auth.TryRestoreSessionAsync();
+
+        (await auth.CheckSignInAsync()).Should().Be(TokenState.Ready);
+        auth.AccessToken.Should().Be("access-2");
+        cleared().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_Sign_In_That_Cannot_Be_Saved_Still_Works()
+    {
+        var (auth, server, _) = Saved(TimeSpan.FromHours(-8), diskIsFull: true);
+        server.Handle = _ => Json(HttpStatusCode.OK, Tokens("access-2", "device-2", DateTimeOffset.UtcNow.AddMinutes(15)));
+        await auth.TryRestoreSessionAsync();
+
+        (await auth.CheckSignInAsync()).Should().Be(TokenState.Ready);
+        auth.AccessToken.Should().Be("access-2");
+    }
+
+    [Fact]
+    public async Task A_Saved_Sign_In_Is_Only_Deleted_When_It_Cannot_Be_Read_At_All()
+    {
+        var (busy, _, busyCleared) = Saved(TimeSpan.Zero, () => throw new IOException("in use"));
+        (await busy.TryRestoreSessionAsync()).Success.Should().BeFalse();
+        busyCleared().Should().BeFalse();
+
+        var (broken, _, brokenCleared) = Saved(TimeSpan.Zero, () => throw new CryptographicException("bad data"));
+        (await broken.TryRestoreSessionAsync()).Success.Should().BeFalse();
+        brokenCleared().Should().BeTrue();
     }
 
     [Fact]
@@ -135,7 +241,7 @@ public class DevicePairingTests
         var (auth, server, _) = await PairedAsync(DateTimeOffset.UtcNow.AddSeconds(30));
         server.Handle = _ => throw new HttpRequestException("offline");
 
-        (await auth.EnsureFreshTokenAsync()).Should().BeTrue();
+        (await auth.EnsureFreshTokenAsync()).Should().Be(TokenState.Ready);
         auth.AccessToken.Should().Be("access-1");
     }
 }

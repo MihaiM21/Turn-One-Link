@@ -18,6 +18,9 @@ public sealed class SessionHistoryEntry
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public UploadState Upload { get; set; } = UploadState.Waiting;
+
+    /// <summary>Laps the Hub didn't accept. They stay on this PC.</summary>
+    public int Refused { get; set; }
 }
 
 /// <summary>
@@ -66,7 +69,24 @@ public sealed class SessionHistory
 
     public void Ended(string sessionId) => Update(sessionId, e => e.Ended = true);
 
-    public void UploadChanged(string sessionId, UploadState state) => Update(sessionId, e => e.Upload = state);
+    public void UploadChanged(string sessionId, UploadState state, int refused = 0) => Update(sessionId, e =>
+    {
+        e.Upload = state;
+        e.Refused = refused;
+    });
+
+    /// <summary>Ends what the last run left open: Windows shut down, the power went or Link was killed. Call it before anything records.</summary>
+    public void EndLeftOpen()
+    {
+        lock (_lock)
+        {
+            var open = _entries.Where(e => !e.Ended).ToList();
+            if (open.Count == 0) return;
+            foreach (var entry in open) entry.Ended = true;
+            Save();
+        }
+        Changed?.Invoke();
+    }
 
     private void Update(string sessionId, Action<SessionHistoryEntry> change, bool create = false)
     {
@@ -113,6 +133,6 @@ public sealed class SessionHistory
     private static SessionHistoryEntry Clone(SessionHistoryEntry e) => new()
     {
         SessionId = e.SessionId, Sim = e.Sim, Track = e.Track, Car = e.Car, StartedAt = e.StartedAt,
-        Laps = e.Laps, BestLapMs = e.BestLapMs, Ended = e.Ended, Upload = e.Upload,
+        Laps = e.Laps, BestLapMs = e.BestLapMs, Ended = e.Ended, Upload = e.Upload, Refused = e.Refused,
     };
 }

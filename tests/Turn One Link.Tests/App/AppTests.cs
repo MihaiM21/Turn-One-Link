@@ -70,6 +70,15 @@ public class AppTests
         asked.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("AC2-Win64-Shipping", "Assetto Corsa Competizione")]
+    [InlineData("iracingsim64dx11", "iRacing")]
+    [InlineData("F1_25", "F1 25")]
+    [InlineData("iRacingUI", null)]
+    [InlineData("explorer", null)]
+    public void A_Sim_Is_Known_By_Its_Process(string process, string? game) =>
+        ConnectionService.FindSim(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "svchost", process }).Should().Be(game);
+
     [Fact]
     public void The_Address_For_The_Phone_Is_The_Home_Network_Not_The_Vpn()
     {

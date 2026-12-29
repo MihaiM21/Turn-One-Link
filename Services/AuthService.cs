@@ -1,7 +1,9 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -15,11 +17,15 @@ public sealed record PairingCode(string DeviceCode, string UserCode, string Veri
 
 public enum PairingPollStatus { Pending, Approved, Expired, Failed }
 
+/// <summary>Whether Link can use the Hub right now. Only <see cref="SignInNeeded"/> needs the driver.</summary>
+public enum TokenState { Ready, Unreachable, SignInNeeded }
+
 public class AuthService
 {
     private readonly HttpClient HttpClient;
 
     // Persistence of the encrypted sign-in state; tests swap these so they never touch the real file.
+    internal Func<Task<StoredAuthState?>> LoadState { get; init; } = SecureTokenStore.LoadAsync;
     internal Func<StoredAuthState, Task> SaveState { get; init; } = SecureTokenStore.SaveAsync;
     internal Action ClearState { get; init; } = SecureTokenStore.Clear;
 
@@ -30,6 +36,10 @@ public class AuthService
     // Rotating device token from pairing; lets Link renew its 15-minute access token on its own.
     private string? _deviceToken;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private volatile bool _signInNeeded;
+
+    /// <summary>The Hub ended this sign-in while Link was running. Raised once; the driver has to sign in again.</summary>
+    public event Action? SignInNeeded;
 
     public AuthService(string? apiBaseUrl = null) : this(apiBaseUrl, handler: null) { }
 
@@ -67,11 +77,15 @@ public class AuthService
         return expiresAt <= DateTimeOffset.UtcNow.AddSeconds(toleranceSeconds);
     }
 
+    /// <summary>
+    /// Signs in with what is saved on this PC, without asking the Hub, so Link records from the first second and
+    /// also without a connection. <see cref="CheckSignInAsync"/> asks afterwards.
+    /// </summary>
     public async Task<(bool Success, string? Error)> TryRestoreSessionAsync()
     {
         try
         {
-            var stored = await SecureTokenStore.LoadAsync();
+            var stored = await LoadState();
             if (stored is null)
                 return (false, null);
 
@@ -80,29 +94,25 @@ public class AuthService
             _accessTokenExpiresAt = stored.ExpiresAtUtc;
             _deviceToken = stored.DeviceToken;
             ApplyAuthorizationHeader(_accessToken);
-
-            // A paired device renews its access token; a password login's token simply expires.
-            if (!await EnsureFreshTokenAsync())
-            {
-                Logout();
-                return (false, "Session expired. Please sign in again.");
-            }
-
-            // The token may have been revoked (password change, signing-key rotation) before it
-            // expired. A definite 401 sends the user to sign in; being offline keeps the session.
-            if (await IsTokenRejectedByServerAsync())
-            {
-                Logout();
-                return (false, "Your session has ended. Please sign in again.");
-            }
             return (true, null);
         }
-        catch
+        catch (Exception ex)
         {
-            // If restore fails (corrupt/tampered data), clear local state and fall back to login.
-            Logout();
+            // Data that can't be read back is no use later either; a file that is busy may be fine next time.
+            if (ex is CryptographicException or JsonException) Logout();
+            else ForgetSignIn();
             return (false, "Couldn't restore your previous session. Please sign in again.");
         }
+    }
+
+    /// <summary>Asks the Hub whether the saved sign-in still counts; <see cref="SignInNeeded"/> is raised when it doesn't.</summary>
+    public async Task<TokenState> CheckSignInAsync()
+    {
+        var state = await EnsureFreshTokenAsync();
+        // The token may have been revoked (password change, signing-key rotation) before it expired.
+        if (state != TokenState.Ready || !await IsTokenRejectedByServerAsync()) return state;
+        RejectAccessToken();
+        return await EnsureFreshTokenAsync();
     }
 
     public async Task<(bool Success, string? Error)> LoginAsync(string email, string password)
@@ -142,6 +152,7 @@ public class AuthService
 
             _accessToken = parsedPayload.AccessToken;
             _accessTokenExpiresAt = parsedPayload.ExpiresAtUtc;
+            _signInNeeded = false;
             ApplyAuthorizationHeader(_accessToken);
 
             var session = await TryFetchCurrentUserAsync(parsedPayload.Session.Email, parsedPayload.Session.DisplayName)
@@ -235,36 +246,57 @@ public class AuthService
     }
 
     /// <summary>
-    /// Makes sure <see cref="AccessToken"/> is usable for at least two more minutes, renewing it with
-    /// the device token when needed. False means the user must sign in again.
+    /// Makes sure <see cref="AccessToken"/> is usable, renewing it with the device token when it has less
+    /// than two minutes left. Only the Hub's own "no" is <see cref="TokenState.SignInNeeded"/>: no connection
+    /// or a Hub in trouble is <see cref="TokenState.Unreachable"/>, which passes by itself.
     /// </summary>
-    public async Task<bool> EnsureFreshTokenAsync()
+    public async Task<TokenState> EnsureFreshTokenAsync()
     {
-        if (string.IsNullOrWhiteSpace(_accessToken)) return false;
-        if (!IsTokenExpired(toleranceSeconds: 120)) return true;
-        if (string.IsNullOrWhiteSpace(_deviceToken)) return !IsTokenExpired(toleranceSeconds: 0);
+        if (_signInNeeded || string.IsNullOrWhiteSpace(_accessToken)) return TokenState.SignInNeeded;
+        if (!IsTokenExpired(toleranceSeconds: 120)) return TokenState.Ready;
+        // A password login can't renew its token.
+        if (string.IsNullOrWhiteSpace(_deviceToken)) return IsTokenExpired(toleranceSeconds: 0) ? AskToSignIn() : TokenState.Ready;
 
         await _refreshLock.WaitAsync();
         try
         {
-            if (!IsTokenExpired(toleranceSeconds: 120)) return true; // another caller just renewed it
+            if (_signInNeeded) return TokenState.SignInNeeded;
+            if (!IsTokenExpired(toleranceSeconds: 120)) return TokenState.Ready; // another caller just renewed it
 
             using var response = await HttpClient.PostAsJsonAsync($"{_apiBaseUrl}/devices/token/refresh", new { deviceToken = _deviceToken });
-            if (response.StatusCode == HttpStatusCode.Unauthorized) return false; // revoked on the website
-            if (!response.IsSuccessStatusCode) return !IsTokenExpired(toleranceSeconds: 0);
-
-            if (!await ApplyDeviceTokensAsync(response.Content)) return !IsTokenExpired(toleranceSeconds: 0);
-            await PersistAsync();
-            return true;
+            if (response.StatusCode == HttpStatusCode.Unauthorized) return AskToSignIn(); // revoked on the website
+            if (!response.IsSuccessStatusCode || !await ApplyDeviceTokensAsync(response.Content)) return WhileItLasts();
+            try { await PersistAsync(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+            {
+                // Good for this run all the same; the next renewal saves again.
+            }
+            return TokenState.Ready;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return !IsTokenExpired(toleranceSeconds: 0); // offline: keep going while the current token lasts
+            return WhileItLasts();
         }
         finally
         {
             _refreshLock.Release();
         }
+
+        // Offline: keep going while the current token lasts.
+        TokenState WhileItLasts() => IsTokenExpired(toleranceSeconds: 0) ? TokenState.Unreachable : TokenState.Ready;
+    }
+
+    /// <summary>The Hub answered 401 to a token that should still be good: renew it before the next call.</summary>
+    public void RejectAccessToken() => _accessTokenExpiresAt = DateTimeOffset.MinValue;
+
+    private TokenState AskToSignIn()
+    {
+        if (!_signInNeeded)
+        {
+            _signInNeeded = true;
+            SignInNeeded?.Invoke();
+        }
+        return TokenState.SignInNeeded;
     }
 
     private async Task<bool> ApplyDeviceTokensAsync(HttpContent content)
@@ -280,6 +312,7 @@ public class AuthService
         _accessTokenExpiresAt = root.TryGetProperty("accessTokenExpiresAt", out var exp) && exp.TryGetDateTimeOffset(out var at)
             ? at
             : DateTimeOffset.UtcNow.AddMinutes(15);
+        _signInNeeded = false;
         ApplyAuthorizationHeader(_accessToken);
         return true;
     }
@@ -289,12 +322,19 @@ public class AuthService
 
     public void Logout()
     {
+        ForgetSignIn();
+        ClearState();
+    }
+
+    /// <summary>Signed out for this run only; what is saved on the PC stays.</summary>
+    private void ForgetSignIn()
+    {
         _session = null;
         _accessToken = null;
         _accessTokenExpiresAt = null;
         _deviceToken = null;
+        _signInNeeded = false;
         ApplyAuthorizationHeader(null);
-        ClearState();
     }
 
     private async Task<bool> IsTokenRejectedByServerAsync()

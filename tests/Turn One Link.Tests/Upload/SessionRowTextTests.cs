@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Turn_One_Link.Services;
 using Turn_One_Link.Services.Upload;
 using Xunit;
 
@@ -45,5 +46,36 @@ public class SessionRowTextTests
         SessionRowText.State(Entry()).Text.Should().Be("Uploaded");
         SessionRowText.HasWebPage(Entry()).Should().BeTrue();
         SessionRowText.HasWebPage(Entry(upload: UploadState.Uploading)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Refused_Laps_Are_Not_Called_Uploaded()
+    {
+        var entry = Entry();
+        entry.Refused = 1;
+        SessionRowText.State(entry).Should().Be(("1 lap refused", SessionRowText.Tone.Problem));
+        SessionRowText.HasWebPage(entry).Should().BeTrue("the other laps are there");
+        entry.Refused = 2;
+        SessionRowText.State(entry).Text.Should().Be("2 laps refused");
+
+        SessionRowText.State(Entry(upload: UploadState.NotAccepted)).Text.Should().Be("Not uploaded");
+        SessionRowText.HasWebPage(Entry(upload: UploadState.NotAccepted)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void The_Card_Says_What_Keeps_Laps_On_This_Pc_Before_Anything_Else()
+    {
+        ServerCardText.For(null, default).Label.Should().Be("Connecting", "nobody has asked the Hub yet");
+        ServerCardText.For(null, UploadHealth.Ok).Label.Should().Be("Uploads on");
+        ServerCardText.For(null, UploadHealth.Waiting).Light.Should().Be(ServerCardText.Tone.Busy);
+        ServerCardText.For(TelemetryConnectionState.Connected, UploadHealth.Ok).Title.Should().Be("Streaming live");
+
+        foreach (var live in new TelemetryConnectionState?[] { null, TelemetryConnectionState.Connected, TelemetryConnectionState.Disconnected })
+        {
+            var signIn = ServerCardText.For(live, UploadHealth.SignInNeeded);
+            signIn.Title.Should().Be("Sign in again");
+            signIn.AskToSignIn.Should().BeTrue();
+            ServerCardText.For(live, UploadHealth.UpdateNeeded).Title.Should().Be("Update Turn One Link");
+        }
     }
 }

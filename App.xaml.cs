@@ -100,6 +100,13 @@ public partial class App : Application
         Shutdown();
     }
 
+    /// <summary>Windows is shutting down or signing out: no time for questions, only to end the session.</summary>
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel) (MainWindow as MainWindow)?.PrepareExit();
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         _trayIcon?.Dispose();
