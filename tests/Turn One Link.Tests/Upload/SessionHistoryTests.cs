@@ -69,7 +69,7 @@ public sealed class SessionHistoryTests : IDisposable
         var restarted = new SessionHistory(_path);
         restarted.EndLeftOpen();
 
-        SessionRowText.State(restarted.Entries.Single()).Text.Should().Be("Queued");
+        SessionRowText.IsListed(restarted.Entries.Single()).Should().BeTrue();
         new SessionHistory(_path).Entries.Single().Ended.Should().BeTrue();
     }
 

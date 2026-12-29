@@ -1,137 +1,126 @@
 using System.ComponentModel;
 using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using Turn_One_Link.Services;
+using Turn_One_Link.Services.Now;
 using Turn_One_Link.Services.Telemetry;
+using Turn_One_Link.Services.Upload;
 using Turn_One_Link.Views;
-using Application = System.Windows.Application;
-using Color = System.Windows.Media.Color;
-using Point = System.Windows.Point;
 
 namespace Turn_One_Link;
 
+/// <summary>
+/// Connects the parts: the sim that is running, the session being recorded, the laps on their way to Turn One, and
+/// the pages that show them.
+/// </summary>
 public partial class MainWindow : Window
 {
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly ActivityLog _log = new(ActivityLog.DefaultPath);
+    private readonly TrayIcon _tray;
     private readonly AuthService _auth = new();
-    private readonly ConnectionService _connection = new();
-    private ITelemetrySource? _telemetry;
-    private string _activeSourceName = "ACC";
+    private readonly ConnectionService _connection;
+    private readonly PhoneLink _phone;
     private readonly SessionManager _sessionManager = new();
+    private readonly CurrentSession _current = new();
     private readonly DeltaEngine _deltaEngine = new();
     private readonly FuelManager _fuelManager = new();
     private readonly SessionLoggingService _sessionLogger = new();
-    private readonly Services.Upload.LapRecorder _recorder;
-    private readonly Services.Upload.UploadQueue _uploads;
-    private readonly Services.Upload.SessionHistory _history = new(Services.Upload.SessionHistory.DefaultPath);
-    private UpdateService? _updates;
-    private CancellationTokenSource? _pairingCts;
-    // Telemetry health check (LF-16)
-    private readonly System.Windows.Threading.DispatcherTimer _healthTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private string? _simGame;
-    private DateTime _simConnectedAt;
-    private DateTime? _lastTickAt;
-    private PairingCode? _pairingCode;
-    private TelemetryStreamingService? _streaming;
-    private LocalWebSocketServer? _localServer;
-    private LoginView? _loginView;
-    private DashboardView? _dashboardView;
-    private bool _isExiting;
-    private bool _simConnected;
-    private bool _serverConnected;
-    private bool _telemetryActive;
-    private int _lastMaxRpm = 9000;   // updated from static data
-    private DateTime _lastConsoleLog = DateTime.MinValue;
+    private readonly LapRecorder _recorder;
+    private readonly UploadQueue _uploads;
+    private readonly SessionHistory _history = new(SessionHistory.DefaultPath);
+    private readonly UpdateService _updates;
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
-    public MainWindow()
+    private ITelemetrySource? _telemetry;
+    private TelemetryStreamingService? _streaming;
+    private string _activeSourceName = "ACC";
+    private bool _telemetryActive;
+
+    private string? _game;
+    private DateTime _gameSince;
+    private DateTime? _lastTickAt;
+    private UploadHealth _uploadHealth;
+    private int _waitingLaps;
+    private bool _isLive;
+
+    private LoginView? _loginView;
+    private DashboardView? _dashboard;
+    private LogWindow? _logWindow;
+    private CancellationTokenSource? _pairingCts;
+    private PairingCode? _pairingCode;
+    private bool _isExiting;
+#if DEBUG
+    private DateTime _lastSample = DateTime.MinValue;
+#endif
+
+    public MainWindow(TrayIcon tray)
     {
         InitializeComponent();
-        Loaded += OnWindowLoaded;
+        _tray = tray;
+        MaxHeight = SystemParameters.WorkArea.Height;
+        SourceInitialized += (_, _) => WindowLook.Apply(this);
+        SizeChanged += (_, _) => KeepOnScreen();
+
+        _connection = new ConnectionService(_log.Add) { F1ConsoleMode = _settings.F1ConsoleMode };
+        _connection.SimStatusChanged += state => Dispatcher.Invoke(() => OnSimChanged(state));
 
         // Local-first (D3): every lap is written to the outbox and uploaded from there, so a dropped
         // connection or a closed app never loses it.
-        var outbox = Services.Upload.LapRecorder.DefaultOutboxDir;
-        _recorder = new Services.Upload.LapRecorder(outbox, msg => _dashboardView?.AddConsoleLog(msg));
-        _uploads = new Services.Upload.UploadQueue(outbox, _auth,
-            uploadsAllowed: () => _updates?.UploadsAccepted ?? true,
-            log: msg => _dashboardView?.AddConsoleLog(msg));
+        _recorder = new LapRecorder(LapRecorder.DefaultOutboxDir, _log.Add);
+        _updates = new UpdateService(_log.Add, _auth.ApiBaseUrl);
+        _uploads = new UploadQueue(LapRecorder.DefaultOutboxDir, _auth, () => _updates.UploadsAccepted, _log.Add);
         _recorder.OutboxChanged += _ => _uploads.Kick();
+        _recorder.LapSaved += (id, lap) => _current.LapIs(id, lap, LapFate.Waiting);
         _recorder.EndLeftOpen(_history.Entries);
         _history.EndLeftOpen();
-        _history.Changed += () => Dispatcher.InvokeAsync(RefreshSessions);
-        _uploads.SessionStateChanged += p => _history.UploadChanged(p.SessionId, p.State, p.Refused);
-        _uploads.SessionStateChanged += p => _dashboardView?.AddConsoleLog(
+        _history.Changed += () => Dispatcher.InvokeAsync(ShowSessions);
+        _uploads.LapAnswered += (id, lap, isTaken) => _current.LapIs(id, lap, isTaken ? LapFate.Sent : LapFate.Refused);
+        _uploads.SessionStateChanged += p => _history.UploadChanged(p.SessionId, p.State, p.Refused, p.Waiting);
+        _uploads.SessionStateChanged += p => _log.Add(
             $"[UPLOAD] Session {p.ShortId}: {p.Sent} uploaded, {p.Waiting} waiting" +
             (p.Refused > 0 ? $", {p.Refused} refused" : "") +
-            (p.State == Services.Upload.UploadState.Failed ? ". Trying again later." : "."));
-        _uploads.HealthChecked += health => Dispatcher.InvokeAsync(() =>
+            (p.State == UploadState.Failed ? ". Trying again later." : "."));
+        _uploads.HealthChecked += health =>
         {
-            _dashboardView?.SetUploadHealth(health);
-            if (_dashboardView?.LiveStreaming != false) return;
-            _serverConnected = health == Services.Upload.UploadHealth.Ok;
-            UpdateAccentMark();
-        });
-        _auth.SignInNeeded += _uploads.Kick; // the next pass says so on the dashboard; recording goes on
-        _uploads.Start();
+            var waiting = _uploads.CountWaitingLaps();
+            Dispatcher.InvokeAsync(() => (_uploadHealth, _waitingLaps) = (health, waiting));
+        };
+        _auth.SignInNeeded += _uploads.Kick; // the next pass says so in the window; recording goes on
+        _updates.Changed += _uploads.Kick;
 
-        _healthTimer.Tick += (_, _) => UpdateTelemetryHealth();
-        _healthTimer.Start();
-        // Subscribed once for the window's lifetime (not per sign-in, which stacked handlers).
-        _connection.SimStatusChanged += OnSimStatusChanged;
+        _phone = new PhoneLink(_settings, PhoneLink.DefaultCodePath, _log.Add);
+        _phone.Changed += () => Dispatcher.InvokeAsync(() => _dashboard?.ShowPhone());
+
+        _clock.Tick += (_, _) => ShowNow();
     }
 
-    private void OnSimStatusChanged(SimConnectionState state) =>
-        Dispatcher.Invoke(() =>
-        {
-            _simConnected = state.Status == SimStatus.Connected;
-            _simGame = _simConnected ? state.GameName : null;
-            _simConnectedAt = DateTime.UtcNow;
-            _lastTickAt = null;
-            UpdateAccentMark();
-            _dashboardView?.ApplySimStatus(state.Status, state.GameName);
-
-            if (_simConnected)
-            {
-                if (!_telemetryActive)
-                {
-                    var source = CreateSourceFor(state.GameName, msg => _dashboardView?.AddConsoleLog(msg), out var sourceName);
-                    if (source != null)
-                        StartTelemetryAsync(source, sourceName);
-                }
-            }
-            else
-            {
-                _sessionManager.OnSimDisconnected();
-                StopTelemetry();
-                _dashboardView?.HideLiveTelemetry();
-            }
-        });
-
-    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    /// <summary>Everything that runs without the window too: Windows can start Link next to the clock.</summary>
+    public async Task StartAsync()
     {
-        Loaded -= OnWindowLoaded;
-
-        _updates = new UpdateService(msg => _dashboardView?.AddConsoleLog(msg), _auth.ApiBaseUrl);
+        _uploads.Start();
         _updates.Start();
+        _clock.Start();
 
-        var (restored, error) = await _auth.TryRestoreSessionAsync();
-        if (restored)
+        var (isSignedIn, error) = await _auth.TryRestoreSessionAsync();
+        if (!isSignedIn)
         {
-            ShowDashboard();
-            await _auth.CheckSignInAsync();
-            _uploads.Kick(); // send whatever an earlier run left in the outbox, or say why not
-        }
-        else
             ShowLogin(error);
+            return;
+        }
+        OnSignedIn();
+        await _auth.CheckSignInAsync();
+        _uploads.Kick(); // send whatever an earlier run left in the outbox, or say why not
     }
 
-    public void PrepareExit()
+    /// <summary>Ends what is open. <paramref name="restart"/>: null when Windows is shutting down, which is no time to install.</summary>
+    public void PrepareExit(bool? restart = false)
     {
         if (_isExiting) return;
         _isExiting = true;
-        _updates?.Dispose();
+        _clock.Stop();
+        if (restart is { } again) _updates.InstallOnExit(again);
+        _updates.Dispose();
         _uploads.Dispose(); // anything not sent stays in the outbox for the next launch
         _connection.Dispose();
 
@@ -145,181 +134,178 @@ public partial class MainWindow : Window
 
         _telemetry?.Dispose();
         _streaming?.Dispose();
-        _localServer?.Dispose();
+        _phone.Dispose();
         _sessionLogger.FlushOnShutdown();
         _sessionLogger.Dispose();
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (_isExiting)
+        base.OnClosing(e);
+        if (_isExiting) return;
+        e.Cancel = true;
+        if (!_settings.CloseToTray)
         {
-            base.OnClosing(e);
+            ((App)System.Windows.Application.Current).Quit();
             return;
         }
 
-        e.Cancel = true;
-
-        var dialog = new CloseDialog { Owner = this };
-        dialog.ShowDialog();
-
-        switch (dialog.Result)
-        {
-            case CloseDialogResult.MinimizeToTray:
-                ((App)Application.Current).MinimizeToTray();
-                break;
-            case CloseDialogResult.CloseApp:
-                ((App)Application.Current).ExitApp();
-                break;
-        }
+        Hide();
+        if (_settings.TrayExplained) return;
+        _tray.Explain();
+        _settings.TrayExplained = true;
+        _settings.Save();
     }
 
-    private void UpdateAccentMark()
+    // ── What the window says ──────────────────────────────────────────────────
+
+    private void ShowNow()
     {
-        int count = (_simConnected ? 1 : 0) + (_serverConnected ? 1 : 0);
-
-        Color top, bottom, glow;
-        if (count == 2)
+        if (!_auth.IsAuthenticated)
         {
-            top    = Color.FromRgb(0x4A, 0xDE, 0x80);
-            bottom = Color.FromRgb(0x22, 0xC5, 0x5E);
-            glow   = Color.FromRgb(0x22, 0xC5, 0x5E);
-        }
-        else if (count == 1)
-        {
-            top    = Color.FromRgb(0xFF, 0xC1, 0x4B);
-            bottom = Color.FromRgb(0xFF, 0x8C, 0x00);
-            glow   = Color.FromRgb(0xFF, 0x8C, 0x00);
-        }
-        else
-        {
-            top    = Color.FromRgb(0xFF, 0x4D, 0x6A);
-            bottom = Color.FromRgb(0xE8, 0x17, 0x3A);
-            glow   = Color.FromRgb(0xE8, 0x17, 0x3A);
+            _tray.Show("Sign in to record your laps", isRecording: false, TrayIcon.Dot.Attention);
+            return;
         }
 
-        AccentMark.Background = new LinearGradientBrush(
-            new GradientStopCollection { new(top, 0), new(bottom, 1) },
-            new Point(0, 0), new Point(0, 1));
-
-        AccentMark.Effect = new DropShadowEffect
+        var session = _current.View();
+        var now = NowText.For(new NowFacts(
+            _game, DateTime.UtcNow - _gameSince, _lastTickAt is { } t ? DateTime.UtcNow - t : null, session,
+            _uploadHealth, _waitingLaps, _updates.ReadyVersion, F1Port(), LanAddress.Find));
+        _tray.Show(now.Tip, session != null, now.Notice switch
         {
-            Color = glow, BlurRadius = 8, ShadowDepth = 0, Opacity = 0.9
-        };
+            null => TrayIcon.Dot.None,
+            { IsCalm: true } => TrayIcon.Dot.Update,
+            _ => TrayIcon.Dot.Attention,
+        });
+        if (IsVisible) _dashboard?.Show(now, session, _isLive);
     }
 
-    private void ShowLogin(string? error = null)
+    private void ShowSessions()
     {
-        _simConnected   = false;
-        _serverConnected = false;
-        UpdateAccentMark();
-        _connection.Stop();
-        StopTelemetry();
-        _localServer?.Stop();
+        _dashboard?.ShowSessions(_history.Entries.Where(SessionRowText.IsListed).Take(3).Select(e => new DashboardView.SessionRow(
+            SessionRowText.Title(e), SessionRowText.Detail(e), SessionRowText.Best(e), SessionRowText.Status(e),
+            SessionRowText.HasWebPage(e) ? Hub.SessionPage(e.SessionId) : null)).ToList());
+    }
 
-        Height    = 480;
-        MinHeight = 480;
-        _loginView = new LoginView();
-        _loginView.LoginRequested += OnLoginRequested;
-        _loginView.PairRequested += OnPairRequested;
-        _loginView.PairCancelRequested += CancelPairing;
-        _loginView.OpenBrowserRequested += () => { if (_pairingCode != null) OpenBrowser(_pairingCode.VerifyUrl); };
-        MainContent.Content = _loginView;
-
-        if (!string.IsNullOrWhiteSpace(error))
-            _loginView.ShowError(error);
+    /// <param name="title">Null for the main page.</param>
+    private void ShowPage(System.Windows.Controls.UserControl page, string? title = null)
+    {
+        MainContent.Content = page;
+        Scroller.ScrollToTop();
+        PageTitle.Text = title ?? "Turn One Link";
+        Logo.Visibility = title == null ? Visibility.Visible : Visibility.Collapsed;
+        BackButton.Visibility = title == null ? Visibility.Collapsed : Visibility.Visible;
+        SettingsButton.Visibility = page == _dashboard ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowDashboard()
     {
-        _dashboardView = new DashboardView();
-        _dashboardView.SetUser(_auth.CurrentSession!.DisplayName);
-        _dashboardView.SignOutRequested += OnSignOut;
-        _dashboardView.PortChangeRequested += OnPortChangeRequested;
-        _dashboardView.DiagnosticsInfo = () => string.Join(Environment.NewLine,
-            $"Sim: {(_simConnected ? _simGame ?? "connected" : "not detected")} (source {_activeSourceName})",
-            $"Last telemetry: {(_lastTickAt is { } t ? $"{(DateTime.UtcNow - t).TotalSeconds:0}s ago" : "never")}",
-            $"Hub stream: {(_serverConnected ? "connected" : "not connected")}, telemetry active: {_telemetryActive}",
-            $"F1 console mode: {_connection.F1ConsoleMode}, F1 UDP port: {F1Port()}",
-            $"Live streaming: {_dashboardView?.LiveStreaming}");
-
-        // Start local WebSocket server
-        StartLocalServer();
-
-        _dashboardView.DesiredHeightChanged += contentHeight =>
-            Dispatcher.Invoke(() => AnimateWindowHeight(contentHeight + ChromeOverhead));
-
-        MainContent.Content = _dashboardView;
-        RefreshSessions();
-        _connection.F1ConsoleMode = _dashboardView.F1ConsoleMode;
-        _dashboardView.F1ConsoleModeChanged += on =>
-        {
-            _connection.F1ConsoleMode = on;
-            if (on)
-                _dashboardView?.AddConsoleLog($"[F1] Console mode on — in F1 set UDP IP address {GetLocalIpAddress()}, port {F1Port()}.");
-        };
-        if (_updates?.CompatMessage is { } compat) _dashboardView.AddConsoleLog($"[UPDATE] {compat}");
-        _connection.Start();
-
-        // The dashboard reports its measured height once it has loaded (DesiredHeightChanged).
-        MinHeight = 200;
+        if (_dashboard == null) return;
+        ShowPage(_dashboard);
+        ShowNow();
     }
 
-    // ── Local WebSocket Server ────────────────────────────────────────────────
-
-    private void StartLocalServer()
+    private void ShowSettings()
     {
-        int port = GetLocalPort();
-        string pin  = LocalWebSocketServer.GeneratePin();
+        var view = new SettingsView(_settings, _auth.CurrentSession?.DisplayName ?? "Driver");
+        view.ConsoleModeChanged += isOn => _connection.F1ConsoleMode = isOn;
+        view.ReportPressed += ShowReport;
+        view.LogPressed += ShowLog;
+        view.SignOutPressed += SignOut;
+        ShowPage(view, "Settings");
+    }
 
-        _localServer?.Dispose();
-        _localServer = new LocalWebSocketServer(port, pin,
-            msg => _dashboardView?.AddConsoleLog(msg));
+    private void ShowReport() => ShowPage(new ReportView(() => string.Join(Environment.NewLine,
+        $"Sim: {_game ?? "none"} (source {_activeSourceName})",
+        $"Last telemetry: {(_lastTickAt is { } t ? $"{(DateTime.UtcNow - t).TotalSeconds:0}s ago" : "never")}",
+        $"Uploads: {_uploadHealth}, {_waitingLaps} laps waiting",
+        $"Live streaming: {_settings.LiveStreaming}, connected: {_isLive}",
+        $"F1 console mode: {_settings.F1ConsoleMode}, F1 UDP port: {F1Port()}")), "Report a problem");
 
-        _localServer.ClientCountChanged += count =>
-            Dispatcher.Invoke(() => _dashboardView?.ApplyLocalDeviceCount(count));
-
-        _localServer.PortConflict += () =>
-            Dispatcher.Invoke(() => _dashboardView?.ShowPortConflict(port));
-
-        bool started = _localServer.TryStart();
-        if (started)
+    private void ShowLog()
+    {
+        if (_logWindow == null)
         {
-            var localIp = GetLocalIpAddress();
-            var address = $"ws://{localIp}:{port}";
-            _dashboardView?.SetLocalServerInfo(address, pin, port, LocalWebSocketServer.DashboardUrl(localIp, port, pin));
-            _dashboardView?.AddConsoleLog($"[LOCAL] Server listening on {address} | PIN: {pin}");
+            _logWindow = new LogWindow(_log);
+            _logWindow.Closed += (_, _) => _logWindow = null;
+            _logWindow.Show();
+        }
+        _logWindow.Activate();
+    }
+
+    private void OnNoticePressed(NoticeKey key)
+    {
+        switch (key)
+        {
+            case NoticeKey.SignIn:
+                SignOut();
+                OnPairRequested();
+                break;
+            case NoticeKey.Restart:
+                ((App)System.Windows.Application.Current).Quit(restart: true);
+                break;
+            case NoticeKey.Download:
+                Browser.Open(Hub.DownloadPage);
+                break;
+            case NoticeKey.Report:
+                ShowReport();
+                break;
         }
     }
 
-    private static int GetLocalPort()
+    // ── Signing in and out ────────────────────────────────────────────────────
+
+    private void OnSignedIn()
     {
-        var envPort = Environment.GetEnvironmentVariable("LOCAL_WS_PORT")
-                   ?? Environment.GetEnvironmentVariable("WEBSOCKET_PORT");
-        return int.TryParse(envPort, out int p) ? p : 8080;
+        _loginView = null;
+        _uploadHealth = UploadHealth.NotCheckedYet;
+        if (_settings.PhoneInUse) _phone.Start();
+        _dashboard = new DashboardView(_phone);
+        _dashboard.NoticePressed += OnNoticePressed;
+        ShowSessions();
+        ShowDashboard();
+        _connection.Start();
     }
 
-    private static string GetLocalIpAddress() => LanAddress.Find();
+    private void ShowLogin(string? error = null)
+    {
+        _connection.Stop();
+        StopTelemetry();
+        _phone.Stop();
+        _game = null;
+        _dashboard = null;
 
-    // ── Auth ──────────────────────────────────────────────────────────────────
+        _loginView = new LoginView();
+        _loginView.LoginRequested += OnLoginRequested;
+        _loginView.PairRequested += OnPairRequested;
+        _loginView.PairCancelRequested += CancelPairing;
+        _loginView.OpenBrowserRequested += () => { if (_pairingCode != null) Browser.Open(new Uri(_pairingCode.VerifyUrl)); };
+        ShowPage(_loginView);
+        if (!string.IsNullOrWhiteSpace(error)) _loginView.ShowError(error);
+    }
+
+    private void SignOut()
+    {
+        _sessionManager.OnSimDisconnected(); // end the open session while still authenticated
+        _auth.Logout();
+        ShowLogin();
+    }
 
     private async void OnLoginRequested(string email, string password)
     {
         _loginView!.SetLoading(true);
         var (success, error) = await _auth.LoginAsync(email, password);
-        _loginView.SetLoading(false);
-
-        if (success)
+        _loginView?.SetLoading(false);
+        if (!success)
         {
-            ShowDashboard();
-            _uploads.Kick();
+            _loginView?.ShowError(error ?? "Signing in didn’t work. Try again.");
+            return;
         }
-        else
-            _loginView.ShowError(error ?? "Login failed.");
+        OnSignedIn();
+        _uploads.Kick();
     }
 
-    // ── Device pairing (HCR-006) ──────────────────────────────────────────────
-
+    /// <summary>Device pairing (HCR-006): a code here, approved in the browser.</summary>
     private async void OnPairRequested()
     {
         CancelPairing();
@@ -328,14 +314,14 @@ public partial class MainWindow : Window
         if (code == null)
         {
             _loginView.SetPairingStarting(false);
-            _loginView.ShowError(error ?? "Couldn't start sign-in.");
+            _loginView.ShowError(error ?? "Couldn’t start signing in. Try again.");
             return;
         }
 
         _pairingCode = code;
         var cts = _pairingCts = new CancellationTokenSource();
         _loginView.ShowPairingCode(code.UserCode);
-        OpenBrowser(code.VerifyUrl);
+        Browser.Open(new Uri(code.VerifyUrl));
 
         while (!cts.IsCancellationRequested)
         {
@@ -349,18 +335,18 @@ public partial class MainWindow : Window
             {
                 case PairingPollStatus.Approved:
                     _pairingCode = null;
-                    ShowDashboard();
+                    OnSignedIn();
                     _uploads.Kick();
                     return;
                 case PairingPollStatus.Expired:
                     _pairingCode = null;
                     _loginView.ShowPairingStart();
-                    _loginView.ShowError("The code expired. Click the button to get a new one.");
+                    _loginView.ShowError("The code ran out. Press the button for a new one.");
                     return;
                 case PairingPollStatus.Failed:
                     _pairingCode = null;
                     _loginView.ShowPairingStart();
-                    _loginView.ShowError("Sign-in failed. Please try again.");
+                    _loginView.ShowError("Signing in didn’t work. Try again.");
                     return;
             }
         }
@@ -374,124 +360,59 @@ public partial class MainWindow : Window
         _loginView?.ShowPairingStart();
     }
 
-    private static readonly System.Windows.Media.SolidColorBrush UploadedBrush = new(System.Windows.Media.Color.FromRgb(0x22, 0xC5, 0x5E));
-    private static readonly System.Windows.Media.SolidColorBrush PendingBrush = new(System.Windows.Media.Color.FromRgb(0xFF, 0xC1, 0x4B));
-    private static readonly System.Windows.Media.SolidColorBrush LiveBrush = new(System.Windows.Media.Color.FromRgb(0xFF, 0x4D, 0x6A));
-    private static readonly System.Windows.Media.SolidColorBrush MutedBrush = new(System.Windows.Media.Color.FromRgb(0x76, 0x76, 0x84));
-    private static readonly System.Windows.Media.SolidColorBrush FailedBrush = new(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44));
+    // ── The sim ───────────────────────────────────────────────────────────────
 
-    private void RefreshSessions()
+    private void OnSimChanged(SimConnectionState state)
     {
-        if (_dashboardView == null) return;
-        var rows = _history.Entries.Select(e =>
+        _game = state.Status == SimStatus.Connected ? state.GameName : null;
+        _gameSince = DateTime.UtcNow;
+        _lastTickAt = null;
+        if (_game == null)
         {
-            var (state, tone) = Services.Upload.SessionRowText.State(e);
-            var brush = tone switch
-            {
-                Services.Upload.SessionRowText.Tone.Done => UploadedBrush,
-                Services.Upload.SessionRowText.Tone.Problem => FailedBrush,
-                Services.Upload.SessionRowText.Tone.Live => LiveBrush,
-                Services.Upload.SessionRowText.Tone.Muted => MutedBrush,
-                _ => PendingBrush,
-            };
-            var url = Services.Upload.SessionRowText.HasWebPage(e)
-                ? Hub.SessionPage(e.SessionId)
-                : null;
-            return new Views.DashboardView.SessionRow(
-                Services.Upload.SessionRowText.Title(e), Services.Upload.SessionRowText.Detail(e), state, brush, url);
-        }).ToList();
-        _dashboardView.SetSessions(rows);
+            _sessionManager.OnSimDisconnected();
+            StopTelemetry();
+        }
+        else if (!_telemetryActive && CreateSourceFor(_game, _log.Add, out var sourceName) is { } source)
+        {
+            StartTelemetry(source, sourceName);
+        }
+        ShowNow();
     }
 
     private int F1Port() =>
-        (_telemetry as Turn_One_Link.Services.F1.F1UdpTelemetrySource)?.Port
+        (_telemetry as Services.F1.F1UdpTelemetrySource)?.Port
         ?? (int.TryParse(Environment.GetEnvironmentVariable("F1_UDP_PORT"), out var p) ? p : 20777);
-
-    private void UpdateTelemetryHealth()
-    {
-        if (_dashboardView == null) return;
-        var hint = TelemetryHealth.Hint(
-            _simGame,
-            DateTime.UtcNow - _simConnectedAt,
-            _lastTickAt is { } t ? DateTime.UtcNow - t : null,
-            F1Port(),
-            GetLocalIpAddress());
-        _dashboardView.SetTelemetryHealth(hint);
-    }
-
-    private static void OpenBrowser(string url)
-    {
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = url, UseShellExecute = true });
-        }
-        catch (System.ComponentModel.Win32Exception) { /* no default browser; the code is on screen */ }
-    }
-
-    private void OnSignOut()
-    {
-        _sessionManager.OnSimDisconnected(); // end the open session while still authenticated
-        _connection.Stop();
-        StopTelemetry();
-        _auth.Logout();
-        ShowLogin();
-    }
-
-    private void OnPortChangeRequested(int newPort)
-    {
-        // Relaunch the current executable, then exit (ExitApp runs PrepareExit once).
-        var exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-        if (!string.IsNullOrEmpty(exe))
-            System.Diagnostics.Process.Start(exe, SingleInstance.AfterExit);
-        ((App)Application.Current).ExitApp();
-    }
-
-    // ── Telemetry ─────────────────────────────────────────────────────────────
 
     /// <summary>Resolves which telemetry source to use for a detected sim process name.
     /// Returns null for sims Turn One Link doesn't have telemetry support for yet.</summary>
     private static ITelemetrySource? CreateSourceFor(string? gameName, Action<string>? log, out string sourceName)
     {
-        sourceName = "ACC";
-        if (gameName == null) return null;
-
-        // "Assetto Corsa Competizione" and original "Assetto Corsa" (acs.exe) share the same
-        // shared-memory struct family and one adapter class, but need distinct v2 `source`
-        // wire values (docs/telemetry/backend_contract_v2.md §2: "acc" vs "ac").
-        bool isCompetizione = gameName.Contains("Competizione", StringComparison.OrdinalIgnoreCase) ||
-                              gameName.Contains("AC2");
-        bool isOriginalAc = gameName == "acs" ||
-                             (gameName.Contains("Assetto Corsa", StringComparison.OrdinalIgnoreCase) && !isCompetizione);
-
-        if (isCompetizione)
+        // "Assetto Corsa Competizione" and original "Assetto Corsa" (acs.exe) share the same shared-memory struct
+        // family and one adapter class, but need distinct v2 `source` wire values
+        // (docs/telemetry/backend_contract_v2.md §2: "acc" vs "ac").
+        switch (gameName)
         {
-            sourceName = "ACC";
-            return new AccTelemetrySourceAdapter("acc");
+            case "Assetto Corsa Competizione":
+                sourceName = "ACC";
+                return new AccTelemetrySourceAdapter("acc");
+            case "acs":
+                sourceName = "AC";
+                return new AccTelemetrySourceAdapter("ac");
+            case "iRacing":
+                sourceName = "iRacing";
+                return new IRacingTelemetryService();
+            // EA F1 25 broadcasts telemetry over UDP; the format (2025, or 2026 with the Season Pack) is resolved
+            // from the packet header's packetFormat once the first packet arrives (Services/F1/F1UdpTelemetrySource.cs).
+            case "F1 25" or ConnectionService.F1ConsoleGameName:
+                sourceName = "F1";
+                return new Services.F1.F1UdpTelemetrySource(log);
+            default:
+                sourceName = "ACC";
+                return null; // detected so the window can say so, but not recorded
         }
-        if (isOriginalAc)
-        {
-            sourceName = "AC";
-            return new AccTelemetrySourceAdapter("ac");
-        }
-
-        if (gameName.Contains("iRacing", StringComparison.OrdinalIgnoreCase))
-        {
-            sourceName = "iRacing";
-            return new IRacingTelemetryService();
-        }
-
-        // EA F1 25 broadcasts telemetry over UDP; the format (2025, or 2026 with the Season Pack) is resolved
-        // from the packet header's packetFormat once the first packet arrives (Services/F1/F1UdpTelemetrySource.cs).
-        if (gameName is "F1 25" or ConnectionService.F1ConsoleGameName)
-        {
-            sourceName = "F1";
-            return new Turn_One_Link.Services.F1.F1UdpTelemetrySource(log);
-        }
-
-        return null; // other sims in ConnectionService.OtherSimProcessNames stay undetected for telemetry
     }
 
-    private void StartTelemetryAsync(ITelemetrySource source, string sourceName)
+    private void StartTelemetry(ITelemetrySource source, string sourceName)
     {
         if (_telemetryActive) return;
         _telemetryActive = true;
@@ -500,28 +421,29 @@ public partial class MainWindow : Window
         T1TelemetryMapper.Reset(); // the last sim's values must not show for this one
 
         _streaming?.Dispose();
-        _streaming = new TelemetryStreamingService(
-            _auth.ApiBaseUrl,
-            _auth,
-            msg => _dashboardView?.AddConsoleLog($"[SYS] {msg}")
-        );
+        var streaming = _streaming = new TelemetryStreamingService(_auth.ApiBaseUrl, _auth, m => _log.Add($"[LIVE] {m}"));
+        streaming.ConnectionStateChanged += s => Dispatcher.InvokeAsync(() =>
+            _isLive = streaming == _streaming && s == TelemetryConnectionState.Connected);
 
-        WireSessionManager(_streaming, source);
-        WireStreamingState(_streaming);
-        WireTelemetryEvents(_streaming, source);
+        WireSessionManager(streaming, source);
+        WireTelemetryEvents(streaming, source);
 
         // Live streaming is opt-in (LF-14); recording and upload run either way. A stopped streaming
         // service drops whatever is handed to it, so the wiring above stays the same.
-        if (_dashboardView?.LiveStreaming == true)
-        {
-            _ = _streaming.StartAsync();
-        }
-        else
-        {
-            _ = _streaming.StopAsync();
-            _dashboardView?.SetLiveState(null);
-        }
+        _ = _settings.LiveStreaming ? streaming.StartAsync() : streaming.StopAsync();
         source.Start();
+    }
+
+    private void StopTelemetry()
+    {
+        if (!_telemetryActive) return;
+        _telemetryActive = false;
+        _isLive = false;
+
+        _telemetry?.Stop();
+        _telemetry?.Dispose();
+        _telemetry = null;
+        _ = _streaming?.StopAsync();
     }
 
     private void WireSessionManager(TelemetryStreamingService streaming, ITelemetrySource telemetry)
@@ -544,6 +466,7 @@ public partial class MainWindow : Window
         void OnSessionStarted(SessionInfo info)
         {
             _history.Started(info.SessionId, _activeSourceName, info.Track, info.CarModel);
+            _current.Started(info.SessionId, _activeSourceName, info.Track, info.CarModel);
             _deltaEngine.Reset();
             _fuelManager.Reset();
             _sessionLogger.OnSessionStarted(info);
@@ -553,10 +476,11 @@ public partial class MainWindow : Window
             // v1 session_start (ACC-shaped) only goes out under PROTOCOL_V1; the v2 shape is
             // emitted separately from SessionInfoReadyV2 once the richer T1SessionInfo arrives.
             if (TelemetryEnv.ProtocolV1Enabled) streaming.EmitSessionStart(info);
-            _dashboardView?.AddConsoleLog($"[SESSION] Start {info.SessionType} on {info.Track} ({info.CarModel})");
+            _log.Add($"[SESSION] Start {info.SessionType} on {info.Track} ({info.CarModel})");
         }
         void OnSessionEnded(SessionEndInfo info)
         {
+            _current.Ended();
             _history.Ended(info.SessionId);
             _deltaEngine.Reset();
             _fuelManager.Reset();
@@ -567,10 +491,11 @@ public partial class MainWindow : Window
             else
                 streaming.EmitSessionEndV2(info.SessionId, info.EndedAt, info.CompletedLaps, info.BestLapMs);
             streaming.SetActiveSession(null);
-            _dashboardView?.AddConsoleLog($"[SESSION] End — laps:{info.CompletedLaps} best:{info.BestLapMs}ms");
+            _log.Add($"[SESSION] End — laps:{info.CompletedLaps} best:{info.BestLapMs}ms");
         }
         void OnSessionPaused(string id)
         {
+            _current.Paused(true);
             if (TelemetryEnv.ProtocolV1Enabled)
             {
                 streaming.EmitSessionPause(id);
@@ -581,10 +506,11 @@ public partial class MainWindow : Window
                 streaming.EmitSessionPauseV2(id);
                 streaming.SetTickStreamingEnabled(false);
             }
-            _dashboardView?.AddConsoleLog("[SESSION] Paused");
+            _log.Add("[SESSION] Paused");
         }
         void OnSessionResumed(string id)
         {
+            _current.Paused(false);
             if (TelemetryEnv.ProtocolV1Enabled)
             {
                 streaming.EmitSessionResume(id);
@@ -595,30 +521,17 @@ public partial class MainWindow : Window
                 streaming.EmitSessionResumeV2(id);
                 streaming.SetTickStreamingEnabled(true);
             }
-            _dashboardView?.AddConsoleLog("[SESSION] Resumed");
+            _log.Add("[SESSION] Resumed");
         }
         void OnStaticRefreshRequested() => telemetry.RequestStaticRefresh();
         void OnSessionInfoReadyV2(T1SessionInfo info)
         {
+            _current.TrackLength(info.TrackLengthM);
             if (TelemetryEnv.ProtocolV1Enabled) return;
             streaming.OnSessionInfo(info);
             _recorder.OnSessionInfo(info);
-            _dashboardView?.AddConsoleLog($"[SESSION] v2 info: {info.Source} {info.TrackId} ({info.CarId}) {info.SessionType}");
+            _log.Add($"[SESSION] v2 info: {info.Source} {info.TrackId} ({info.CarId}) {info.SessionType}");
         }
-    }
-
-    private void WireStreamingState(TelemetryStreamingService streaming)
-    {
-        streaming.ConnectionStateChanged -= OnConnectionStateChanged;
-        streaming.ConnectionStateChanged += OnConnectionStateChanged;
-
-        void OnConnectionStateChanged(TelemetryConnectionState s) =>
-            Dispatcher.Invoke(() =>
-            {
-                _serverConnected = s == TelemetryConnectionState.Connected;
-                UpdateAccentMark();
-                _dashboardView?.SetLiveState(s);
-            });
     }
 
     private void WireTelemetryEvents(TelemetryStreamingService streaming, ITelemetrySource telemetry)
@@ -635,9 +548,11 @@ public partial class MainWindow : Window
         telemetry.TickUpdated    += streaming.OnTick;
         telemetry.LapCompleted   += streaming.OnLapComplete;
         telemetry.TickUpdated    += _recorder.OnTick;
+        telemetry.TickUpdated    += _current.Tick;
         telemetry.TickUpdated    += _ => _lastTickAt = DateTime.UtcNow;
         telemetry.LapCompleted   += lap =>
         {
+            _current.LapCompleted(lap.Lap, lap.LapTimeMs, lap.Valid == true);
             if (_sessionManager.ActiveSessionId is { } id) _history.LapCompleted(id, lap.Lap, lap.LapTimeMs, lap.Valid == true);
         };
         telemetry.LapCompleted   += _recorder.OnLapComplete;
@@ -660,10 +575,6 @@ public partial class MainWindow : Window
             BroadcastT1Frame();
             _sessionLogger.OnPhysics(p);
 
-            // Drive the live telemetry HUD
-            _dashboardView?.UpdateLiveTelemetry(
-                p.SpeedKmh, p.Gear, p.Rpm, _lastMaxRpm, p.Gas, p.Brake);
-
             LogSample($"[PHYSICS] Spd:{p.SpeedKmh:F1} | RPM:{p.Rpm} | Gear:{p.Gear} | Gas:{p.Gas:F2} | Brake:{p.Brake:F2}");
         };
 
@@ -683,87 +594,55 @@ public partial class MainWindow : Window
         telemetry.StaticInfoUpdated += s =>
         {
             T1TelemetryMapper.UpdateStatic(s);
-            if (s.MaxRpm > 0) _lastMaxRpm = s.MaxRpm;
-            _dashboardView?.AddConsoleLog($"[STATIC] Track:{s.Track} | Car:{s.CarModel} | Driver:{s.PlayerName} {s.PlayerSurname}");
+            _log.Add($"[STATIC] Track:{s.Track} | Car:{s.CarModel} | Driver:{s.PlayerName} {s.PlayerSurname}");
         };
     }
 
-    /// <summary>What the sim is sending, four times a second. For developers only: it would bury the messages meant for the driver.</summary>
+    /// <summary>What the sim is sending, four times a second. For developers only: it would bury everything else.</summary>
     [System.Diagnostics.Conditional("DEBUG")]
     private void LogSample(string line)
     {
-        if (_dashboardView == null || DateTime.UtcNow - _lastConsoleLog < TimeSpan.FromMilliseconds(250)) return;
-        _lastConsoleLog = DateTime.UtcNow;
-        _dashboardView.AddConsoleLog(line);
+#if DEBUG
+        if (DateTime.UtcNow - _lastSample < TimeSpan.FromMilliseconds(250)) return;
+        _lastSample = DateTime.UtcNow;
+        _log.Add(line);
+#endif
     }
 
-    private void BroadcastT1Frame()
+    private void BroadcastT1Frame() => _phone.Broadcast(() =>
+        T1TelemetryMapper.BuildFrame(_sessionManager.ActiveSessionId, _activeSourceName) is { } frame ? T1TelemetryMapper.Serialize(frame) : null);
+
+    private void Telemetry_OnError(Exception ex) =>
+        _log.Add($"[SIM] {ex.Message}{(ex.InnerException is { } inner ? $" ({inner.Message})" : "")}");
+
+    // ── The window itself ─────────────────────────────────────────────────────
+
+    /// <summary>It grows downwards; near the bottom of the screen it moves up instead.</summary>
+    private void KeepOnScreen()
     {
-        if (_localServer == null || _localServer.ClientCount == 0) return;
-        var frame = T1TelemetryMapper.BuildFrame(_sessionManager.ActiveSessionId, _activeSourceName);
-        if (frame != null)
-            _localServer.Broadcast(T1TelemetryMapper.Serialize(frame));
+        var area = SystemParameters.WorkArea;
+        // On another monitor these numbers mean nothing.
+        if (Left < area.Left || Left > area.Right || Top < area.Top || Top > area.Bottom) return;
+        if (Top + ActualHeight > area.Bottom) Top = Math.Max(area.Top, area.Bottom - ActualHeight);
     }
 
-    private void Telemetry_OnError(Exception ex)
+    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ShowSettings();
+
+    private void BackButton_Click(object sender, RoutedEventArgs e) => ShowDashboard();
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
     {
-        Dispatcher.InvokeAsync(() =>
-        {
-            _dashboardView?.AddConsoleLog($"[TELEMETRY ERROR] {ex.Message}");
-            if (ex.InnerException != null)
-                _dashboardView?.AddConsoleLog($"[TELEMETRY INNER] {ex.InnerException.Message}");
-        });
+        base.OnPreviewKeyDown(e);
+        if (e.Key == System.Windows.Input.Key.Escape && BackButton.Visibility == Visibility.Visible) ShowDashboard();
     }
 
-    private void StopTelemetry()
+    protected override void OnActivated(EventArgs e)
     {
-        if (!_telemetryActive) return;
-        _telemetryActive = false;
-
-        _telemetry?.Stop();
-        _telemetry?.Dispose();
-        _telemetry = null;
-        _ = _streaming?.StopAsync();
+        base.OnActivated(e);
+        ShowNow();
     }
-
-    // ── Window sizing ─────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Non-content pixels the window adds on top of the dashboard's measured height (which already
-    /// includes its own margins) = shadow margin (20×2) + title bar (48).
-    /// </summary>
-    private const double ChromeOverhead = 90; // +2 so DPI rounding never shows a scrollbar
-
-    /// <summary>
-    /// Smoothly resizes the window to <paramref name="targetHeight"/> in 200 ms.
-    /// </summary>
-    private void AnimateWindowHeight(double targetHeight)
-    {
-        // Never taller than the screen: past that the dashboard scrolls instead.
-        targetHeight = Math.Min(targetHeight, SystemParameters.WorkArea.Height);
-        var animation = new DoubleAnimation(
-            targetHeight,
-            new Duration(TimeSpan.FromMilliseconds(200)))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
-        MinHeight = Math.Min(MinHeight, targetHeight); // shrink fence first
-        BeginAnimation(HeightProperty, animation);
-        // Update MinHeight after the animation settles so the user can't drag below content
-        animation.Completed += (_, _) => MinHeight = targetHeight;
-    }
-
-    // ── Window chrome ─────────────────────────────────────────────────────────
-
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2) return;
-        DragMove();
-    }
-
-    private void MinimizeButton_Click(object sender, RoutedEventArgs e)
-        => WindowState = WindowState.Minimized;
-
-    private void CloseButton_Click(object sender, RoutedEventArgs e)
-        => Close();
 }

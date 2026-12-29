@@ -7,7 +7,7 @@ namespace Turn_One_Link.Services;
 
 /// <summary>
 /// Checks GitHub Releases for a newer build of the installed channel (stable / beta), downloads it in
-/// the background and applies it after Turn One Link exits — never in the middle of a session.
+/// the background and applies it when Turn One Link closes — never in the middle of a session.
 /// Does nothing when running from a dev build (not installed by Velopack).
 /// Also asks the Hub whether this build is still supported (HCR-014 <c>compat</c>) — that check runs
 /// for every build, installed or not.
@@ -25,7 +25,7 @@ public sealed class UpdateService : IDisposable
     private readonly Action<string> _log;
     private readonly string? _apiBaseUrl;
     private System.Threading.Timer? _timer;
-    private bool _staged;
+    private UpdateInfo? _ready;
 
     public UpdateService(Action<string> log, string? apiBaseUrl = null)
     {
@@ -36,8 +36,11 @@ public sealed class UpdateService : IDisposable
     /// <summary>False once the Hub says this version may no longer upload laps (until updated).</summary>
     public bool UploadsAccepted { get; private set; } = true;
 
-    /// <summary>The Hub's "please update" message, if any — shown again when the dashboard opens.</summary>
-    public string? CompatMessage { get; private set; }
+    /// <summary>The version that is downloaded and installs when Link closes.</summary>
+    public string? ReadyVersion => _ready?.TargetFullRelease.Version.ToString();
+
+    /// <summary>A version is ready, or the Hub said whether it still takes laps from this one.</summary>
+    public event Action? Changed;
 
     public void Start()
     {
@@ -48,7 +51,7 @@ public sealed class UpdateService : IDisposable
 
     private async Task CheckAsync()
     {
-        if (_staged) return;
+        if (_ready != null) return;
         try
         {
             var update = await _manager.CheckForUpdatesAsync();
@@ -58,15 +61,22 @@ public sealed class UpdateService : IDisposable
             _log($"[UPDATE] Downloading version {version}...");
             await _manager.DownloadUpdatesAsync(update);
 
-            // Applied silently once the app exits; the next launch runs the new version.
-            _manager.WaitExitThenApplyUpdates(update, silent: true, restart: false);
-            _staged = true;
-            _log($"[UPDATE] Version {version} is ready — it installs the next time you close Turn One Link.");
+            _ready = update;
+            _log($"[UPDATE] Version {version} is ready. It installs when you close Turn One Link.");
+            Changed?.Invoke();
         }
         catch (Exception ex)
         {
             _log($"[UPDATE] Update check failed: {ex.Message}");
         }
+    }
+
+    /// <summary>Called on the way out: Velopack's updater waits for this process to end, then installs.</summary>
+    public void InstallOnExit(bool restart)
+    {
+        if (_ready == null) return;
+        try { _manager.WaitExitThenApplyUpdates(_ready, silent: true, restart: restart); }
+        catch (Exception ex) { _log($"[UPDATE] Couldn't start the installer: {ex.Message}"); } // it is tried again at the next start
     }
 
     private async Task CheckCompatAsync()
@@ -83,9 +93,9 @@ public sealed class UpdateService : IDisposable
             UploadsAccepted = !root.TryGetProperty("uploadsAccepted", out var u) || u.GetBoolean();
             if (root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
             {
-                CompatMessage = m.GetString();
-                _log($"[UPDATE] {CompatMessage}");
+                _log($"[UPDATE] {m.GetString()}");
             }
+            Changed?.Invoke();
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {

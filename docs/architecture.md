@@ -124,3 +124,16 @@ Messages are sent with **no artificial delay** for the local protocol — as fas
 updates (~100fps for physics/graphics); the cloud v2 stream is deliberately rate-limited per `STREAM_HZ`.
 
 In **DEBUG builds**, every message is also written line-by-line to a `.jsonl` file under `bin/Debug/.../dev_logs/`. This is what `example.json` contains.
+
+## The window
+
+`MainWindow` connects the parts and swaps the pages in `Views/`. What it says is decided in `Services/Now/`, without any
+WPF, so that every state has a test:
+
+- `CurrentSession` follows the session being recorded and where each of its laps is (on this PC, sent, refused).
+- `NowText.For(facts)` turns what is known into the title, the line under it, one notice at most, and the text of the
+  icon by the clock. A new state goes there first.
+- `DashboardView` shows the result, `LapBars` draws a bar for every lap.
+
+Colours, keys and text styles are in `App.xaml` and carry the names the site uses. Colour is for data and for what needs
+the driver; red is only in the logo.

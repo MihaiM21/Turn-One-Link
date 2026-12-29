@@ -1,0 +1,67 @@
+<UserControl x:Class="Turn_One_Link.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel>
+                <TextBlock Text="Starting and closing" Style="{StaticResource ScreenTitle}"/>
+                <HeaderedContentControl Style="{StaticResource FirstSetting}" Header="Start with Windows" Tag="Opens next to the clock, without a window.">
+                    <CheckBox x:Name="StartSwitch" Style="{StaticResource Switch}" AutomationProperties.Name="Start with Windows" Click="Start_Click"/>
+                </HeaderedContentControl>
+                <HeaderedContentControl Style="{StaticResource Setting}" Header="Closing the window">
+                    <Border Background="#090808" BorderBrush="#31302F" BorderThickness="1" CornerRadius="6" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="KeepChoice" Style="{StaticResource Choice}" Content="Keeps it running" GroupName="Closing" Click="Closing_Click"/>
+                            <RadioButton x:Name="QuitChoice" Style="{StaticResource Choice}" Content="Quits" GroupName="Closing" Click="Closing_Click"/>
+                        </StackPanel>
+                    </Border>
+                </HeaderedContentControl>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel>
+                <TextBlock Text="Driving" Style="{StaticResource ScreenTitle}"/>
+                <HeaderedContentControl Style="{StaticResource FirstSetting}" Header="Live for overlays and spectators"
+                                        Tag="Sends your car while you drive, from the next time you open your sim. Laps go up either way.">
+                    <CheckBox x:Name="LiveSwitch" Style="{StaticResource Switch}" AutomationProperties.Name="Live for overlays and spectators" Click="Live_Click"/>
+                </HeaderedContentControl>
+                <HeaderedContentControl x:Name="ConsoleSetting" Style="{StaticResource Setting}" Header="F1 25 on a console">
+                    <CheckBox x:Name="ConsoleSwitch" Style="{StaticResource Switch}" AutomationProperties.Name="F1 25 on a console" Click="Console_Click"/>
+                </HeaderedContentControl>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel>
+                <DockPanel Margin="0,0,6,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="Open the folder" ToolTip="Where Link keeps its files" Click="Folder_Click"/>
+                    <TextBlock Text="Help" Style="{StaticResource ScreenTitle}"/>
+                </DockPanel>
+                <HeaderedContentControl Style="{StaticResource FirstSetting}" Header="Something is wrong" Tag="Makes a file to send us. Never your sign-in.">
+                    <Button Style="{StaticResource Key}" Content="Report it" Click="Report_Click"/>
+                </HeaderedContentControl>
+                <HeaderedContentControl Style="{StaticResource Setting}" Header="Log" Tag="What Link is doing, line by line.">
+                    <Button Style="{StaticResource Key}" Content="Open" Click="Log_Click"/>
+                </HeaderedContentControl>
+                <HeaderedContentControl Style="{StaticResource Setting}" Header="Crash reports" Tag="Sends us the error when Link breaks. Changes at the next start.">
+                    <CheckBox x:Name="CrashSwitch" Style="{StaticResource Switch}" AutomationProperties.Name="Crash reports" Click="Crash_Click"/>
+                </HeaderedContentControl>
+                <HeaderedContentControl Style="{StaticResource Setting}" Header="Full recording" Tag="Everything the sim sends, about 10 MB a minute.">
+                    <CheckBox x:Name="RecordingSwitch" Style="{StaticResource Switch}" AutomationProperties.Name="Full recording" Click="Recording_Click"/>
+                </HeaderedContentControl>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel>
+                <TextBlock Text="Account" Style="{StaticResource ScreenTitle}"/>
+                <HeaderedContentControl x:Name="AccountSetting" Style="{StaticResource FirstSetting}" Tag="Signed in on this PC.">
+                    <Button Style="{StaticResource Key}" Content="Sign out" Click="SignOut_Click"/>
+                </HeaderedContentControl>
+            </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="VersionText" FontSize="13" Foreground="{StaticResource Faint}" HorizontalAlignment="Center" Margin="0,2,0,10"/>
+    </StackPanel>
+</UserControl>

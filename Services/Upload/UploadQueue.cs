@@ -55,6 +55,9 @@ public sealed class UploadQueue : IDisposable
     /// <summary>Whenever a session's upload state changes.</summary>
     public event Action<UploadProgress>? SessionStateChanged;
 
+    /// <summary>The Hub's answer to a lap: session id, lap number, and whether it took it.</summary>
+    public event Action<string, int, bool>? LapAnswered;
+
     /// <summary>After every pass over the outbox, also when nothing changed.</summary>
     public event Action<UploadHealth>? HealthChecked;
 
@@ -195,11 +198,13 @@ public sealed class UploadQueue : IDisposable
             if (status is >= 200 and < 300)
             {
                 MoveInto(lapFile, sentDir);
+                LapAnswered?.Invoke(sessionId, LapNumber(lapFile), true);
             }
             else if (Meaning(status) is not { } problem)
             {
                 MoveInto(lapFile, refusedDir);
                 ForgetOldestRefused();
+                LapAnswered?.Invoke(sessionId, LapNumber(lapFile), false);
                 _log?.Invoke($"[UPLOAD] {Path.GetFileName(lapFile)} of session {Short(dir)} was refused ({status}). It is kept in {refusedDir}.");
             }
             else if (problem == DrainResult.Trouble)
@@ -270,6 +275,16 @@ public sealed class UploadQueue : IDisposable
         }
     }
 
+    /// <summary>Laps of every session that are still to be sent.</summary>
+    public int CountWaitingLaps()
+    {
+        try { return Directory.Exists(_outboxDir) ? Directory.GetDirectories(_outboxDir).Sum(Count) : 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    private static int LapNumber(string file) =>
+        int.TryParse(Path.GetFileNameWithoutExtension(file).Split('-')[^1], out var n) ? n : 0;
+
     private static int Count(string dir) => Directory.Exists(dir) ? Directory.GetFiles(dir, "lap-*.ndjson").Length : 0;
 
     private static string Short(string dir) => Path.GetFileName(dir) is { Length: > 8 } id ? id[..8] : Path.GetFileName(dir);
@@ -287,7 +302,7 @@ public sealed class UploadQueue : IDisposable
     {
         var body = await File.ReadAllBytesAsync(path, token);
         var hash = Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();
-        var lapNumber = int.TryParse(Path.GetFileNameWithoutExtension(path).Split('-')[1], out var n) ? n : 0;
+        var lapNumber = LapNumber(path);
         var sessionId = Path.GetFileName(Path.GetDirectoryName(path)!);
 
         using var compressed = new MemoryStream();
@@ -310,7 +325,7 @@ public sealed class UploadQueue : IDisposable
         using var end = JsonDocument.Parse(await File.ReadAllTextAsync(endFile, token));
         var laps = Directory.Exists(sentDir)
             ? Directory.GetFiles(sentDir, "lap-*.ndjson")
-                .Select(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Split('-')[1], out var n) ? n : 0)
+                .Select(LapNumber)
                 .Where(n => n > 0).Select(n => new { lapNumber = n }).ToList<object>()
             : new List<object>();
 

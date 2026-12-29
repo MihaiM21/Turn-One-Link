@@ -21,6 +21,9 @@ public sealed class SessionHistoryEntry
 
     /// <summary>Laps the Hub didn't accept. They stay on this PC.</summary>
     public int Refused { get; set; }
+
+    /// <summary>Laps that haven't been sent yet.</summary>
+    public int Waiting { get; set; }
 }
 
 /// <summary>
@@ -69,10 +72,11 @@ public sealed class SessionHistory
 
     public void Ended(string sessionId) => Update(sessionId, e => e.Ended = true);
 
-    public void UploadChanged(string sessionId, UploadState state, int refused = 0) => Update(sessionId, e =>
+    public void UploadChanged(string sessionId, UploadState state, int refused = 0, int waiting = 0) => Update(sessionId, e =>
     {
         e.Upload = state;
         e.Refused = refused;
+        e.Waiting = waiting;
     });
 
     /// <summary>Ends what the last run left open: Windows shut down, the power went or Link was killed. Call it before anything records.</summary>
@@ -133,6 +137,6 @@ public sealed class SessionHistory
     private static SessionHistoryEntry Clone(SessionHistoryEntry e) => new()
     {
         SessionId = e.SessionId, Sim = e.Sim, Track = e.Track, Car = e.Car, StartedAt = e.StartedAt,
-        Laps = e.Laps, BestLapMs = e.BestLapMs, Ended = e.Ended, Upload = e.Upload, Refused = e.Refused,
+        Laps = e.Laps, BestLapMs = e.BestLapMs, Ended = e.Ended, Upload = e.Upload, Refused = e.Refused, Waiting = e.Waiting,
     };
 }

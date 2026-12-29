@@ -11,7 +11,11 @@ public static class Program
         // Must run first: handles Velopack's install / update / uninstall hooks and may exit the process.
         VelopackApp.Build()
             // Recorded laps stay for a later install; the sign-in doesn't.
-            .OnBeforeUninstallFastCallback(_ => Services.SecureTokenStore.Clear())
+            .OnBeforeUninstallFastCallback(_ =>
+            {
+                Services.SecureTokenStore.Clear();
+                Services.Autostart.Set(false);
+            })
             .Run();
 
         using var _ = CrashReporting.Init();

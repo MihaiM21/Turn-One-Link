@@ -9,7 +9,7 @@ namespace Turn_One_Link;
 
 public partial class App : Application
 {
-    private System.Windows.Forms.NotifyIcon _trayIcon = null!;
+    private Services.TrayIcon? _tray;
     private bool _highResTimerActive;
     private SingleInstance? _instance;
 
@@ -57,45 +57,28 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) => CrashReporting.Capture(args.Exception);
 
-        _trayIcon = new System.Windows.Forms.NotifyIcon
-        {
-            Text = "Turn One Link",
-            Icon = LoadTrayIcon(),
-            Visible = false
-        };
+        _tray = new TrayIcon();
+        _tray.Opened += ShowMainWindow;
+        _tray.QuitPressed += () => Quit();
 
-        var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("Open", null, (_, _) => ShowMainWindow());
-        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => ExitApp());
-        _trayIcon.ContextMenuStrip = menu;
-        _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
-
-        var window = new MainWindow();
+        var window = new MainWindow(_tray);
         MainWindow = window;
-        window.Show();
-    }
-
-    public void MinimizeToTray()
-    {
-        MainWindow?.Hide();
-        _trayIcon.Visible = true;
+        if (!e.Args.Contains(Autostart.InTray)) window.Show();
+        _ = window.StartAsync();
     }
 
     public void ShowMainWindow()
     {
         if (MainWindow == null) return;
-        _trayIcon.Visible = false;
         MainWindow.Show();
         MainWindow.WindowState = WindowState.Normal;
         MainWindow.Activate();
     }
 
-    public void ExitApp()
+    /// <param name="restart">Come back after a waiting update is installed.</param>
+    public void Quit(bool restart = false)
     {
-        ((MainWindow)MainWindow!).PrepareExit();
-        _trayIcon.Visible = false;
-        _trayIcon.Dispose();
+        (MainWindow as MainWindow)?.PrepareExit(restart);
         _instance?.Dispose();
         Shutdown();
     }
@@ -104,33 +87,17 @@ public partial class App : Application
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
         base.OnSessionEnding(e);
-        if (!e.Cancel) (MainWindow as MainWindow)?.PrepareExit();
+        if (!e.Cancel) (MainWindow as MainWindow)?.PrepareExit(restart: null);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _trayIcon?.Dispose();
+        _tray?.Dispose();
         if (_highResTimerActive)
         {
             try { TimeEndPeriod(1); } catch { }
             _highResTimerActive = false;
         }
         base.OnExit(e);
-    }
-
-    private static System.Drawing.Icon LoadTrayIcon()
-    {
-        try
-        {
-            var uri = new Uri("pack://application:,,,/Content/logo32.png");
-            var stream = GetResourceStream(uri)?.Stream;
-            if (stream != null)
-            {
-                var bmp = new System.Drawing.Bitmap(stream);
-                return System.Drawing.Icon.FromHandle(bmp.GetHicon());
-            }
-        }
-        catch { }
-        return System.Drawing.SystemIcons.Application;
     }
 }

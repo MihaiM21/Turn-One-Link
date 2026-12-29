@@ -28,6 +28,9 @@ public sealed class LapRecorder
     private readonly List<(long Ts, int Lap, string Json)> _ticks = new();
     private int _lastLap = -1;
 
+    /// <summary>A lap (session id, number) is in the outbox.</summary>
+    public event Action<string, int>? LapSaved;
+
     /// <summary>Raised with the session id after a lap or end file lands in the outbox.</summary>
     public event Action<string>? OutboxChanged;
 
@@ -101,7 +104,7 @@ public sealed class LapRecorder
             body = sb.ToString();
         }
 
-        WriteAtomic(sessionId, $"lap-{lap.Lap:D4}.ndjson", body);
+        if (!WriteAtomic(sessionId, $"lap-{lap.Lap:D4}.ndjson", body, () => LapSaved?.Invoke(sessionId, lap.Lap))) return;
         _log?.Invoke($"[UPLOAD] Lap {lap.Lap} saved for upload.");
     }
 
@@ -149,7 +152,8 @@ public sealed class LapRecorder
         }
     }
 
-    private void WriteAtomic(string sessionId, string fileName, string content)
+    /// <param name="onWritten">Runs before the queue is told, so nobody hears that a lap was sent before it was saved.</param>
+    private bool WriteAtomic(string sessionId, string fileName, string content, Action? onWritten = null)
     {
         try
         {
@@ -159,7 +163,9 @@ public sealed class LapRecorder
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, content, new UTF8Encoding(false));
             File.Move(tmp, path, overwrite: true);
+            onWritten?.Invoke();
             OutboxChanged?.Invoke(sessionId);
+            return true;
         }
         catch (IOException ex)
         {
@@ -169,5 +175,6 @@ public sealed class LapRecorder
         {
             _log?.Invoke($"[UPLOAD] Couldn't save {fileName}: {ex.Message}");
         }
+        return false;
     }
 }

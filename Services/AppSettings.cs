@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace Turn_One_Link.Services;
 
 /// <summary>
-/// Persists user-configurable dashboard preferences to settings.json in
+/// Persists the driver's choices to settings.json in
 /// <see cref="AppPaths.DataDir"/> (the install folder is replaced on every update).
 /// </summary>
 public sealed class AppSettings
@@ -24,19 +24,26 @@ public sealed class AppSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    /// <summary>For tests, which must not write into anyone's settings.</summary>
+    internal static bool IsReadOnly { get; set; }
+
     // ── Defaults ──────────────────────────────────────────────────────────────
 
-    /// <summary>Live telemetry HUD (speed, gear, RPM, pedals). Default: off.</summary>
-    [JsonPropertyName("showLiveTelemetry")]
-    public bool ShowLiveTelemetry { get; set; } = false;
+    /// <summary>Closing the window keeps Link recording, next to the clock. Off: closing it quits. Default: on.</summary>
+    [JsonPropertyName("closeToTray")]
+    public bool CloseToTray { get; set; } = true;
 
-    /// <summary>Console / terminal log panel. Default: on.</summary>
-    [JsonPropertyName("showConsole")]
-    public bool ShowConsole { get; set; } = true;
+    /// <summary>The driver has been told once where Link goes when its window closes.</summary>
+    [JsonPropertyName("trayExplained")]
+    public bool TrayExplained { get; set; }
 
-    /// <summary>Local WebSocket server info card (address, PIN, devices). Default: on.</summary>
-    [JsonPropertyName("showLocalWsInfo")]
-    public bool ShowLocalWsInfo { get; set; } = true;
+    /// <summary>The phone display was opened at least once, so it runs from the start. Until then Windows has no reason to ask about the network.</summary>
+    [JsonPropertyName("phoneInUse")]
+    public bool PhoneInUse { get; set; }
+
+    /// <summary>The port that was free last time, kept so that the phone's address stays the same.</summary>
+    [JsonPropertyName("phonePort")]
+    public int? PhonePort { get; set; }
 
     /// <summary>Keep a full telemetry log of each session on this PC, about 10 MB a minute. Default: off, except in Debug builds.</summary>
     [JsonPropertyName("enableSessionLogging")]
@@ -88,6 +95,7 @@ public sealed class AppSettings
     /// </summary>
     public void Save()
     {
+        if (IsReadOnly) return;
         try
         {
             Directory.CreateDirectory(AppPaths.DataDir);

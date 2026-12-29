@@ -19,5 +19,11 @@ public static class Hub
 
     public static Uri SessionPage(string sessionId) => new($"{SiteUrl}/simracing/sessions/{sessionId}");
 
+    public static Uri SessionsPage => new($"{SiteUrl}/simracing/sessions");
+
+    public static Uri DownloadPage => new($"{SiteUrl}/download");
+
+    public static Uri Discord => new("https://discord.gg/rFWq3F6C8t");
+
     public static Uri SignUpPage => new($"{SiteUrl}/auth/signup");
 }
