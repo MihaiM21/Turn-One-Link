@@ -228,7 +228,7 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
             Source: T1Wire.SourceName(_sourceName),
             SimVersion: string.IsNullOrWhiteSpace(s.SMVersion) ? null : s.SMVersion,
             TrackId: trackId,
-            TrackName: PrettifyTrackName(trackId),
+            TrackName: Now.Names.Track(trackId),
             TrackLengthM: LookupTrackLength(),
             SectorCount: s.SectorCount > 0 ? s.SectorCount : 3,
             SectorBoundariesM: null, // ACC/AC don't expose sector boundary distances natively.
@@ -263,20 +263,6 @@ public sealed class AccTelemetrySourceAdapter : ITelemetrySource
             if (ids[i] == g.PlayerCarID) return coords[i];
         }
         return null;
-    }
-
-    private static string PrettifyTrackName(string trackId)
-    {
-        if (string.IsNullOrWhiteSpace(trackId)) return trackId;
-        return trackId switch
-        {
-            "cota" => "Circuit of the Americas",
-            "nurburgring_24h" => "Nürburgring Nordschleife 24h",
-            "nurburgring" => "Nürburgring",
-            "mount_panorama" => "Mount Panorama (Bathurst)",
-            _ => System.Globalization.CultureInfo.InvariantCulture.TextInfo
-                .ToTitleCase(trackId.Replace('_', ' '))
-        };
     }
 
     // ── v1 mapping (unchanged) ───────────────────────────────────────────────────────────

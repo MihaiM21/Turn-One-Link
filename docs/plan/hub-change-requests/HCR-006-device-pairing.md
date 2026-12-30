@@ -27,7 +27,7 @@ revocable token that can only do Link things.
 | `GET /api/devices/pair/{userCode}` | user | — | `{ deviceName, platform, appVersion, createdAt }` | 404 expired/unknown |
 | `POST /api/devices/pair/{userCode}/approve` | user | `{}` | `204` | 404, 409 already approved |
 | `POST /api/devices/pair/poll` | none | `{ deviceCode }` | pending: `428 { status: "pending" }` · approved: `{ accessToken, accessTokenExpiresAt, deviceToken, deviceId }` | 400 expired, 429 slow_down |
-| `POST /api/devices/token/refresh` | none | `{ deviceToken }` | `{ accessToken, accessTokenExpiresAt, deviceToken }` (rotated) | 401 invalid/reused/revoked |
+| `POST /api/devices/token/refresh` | none | `{ deviceToken }` | `{ accessToken, accessTokenExpiresAt, deviceToken }` (rotated) | 401 invalid/reused/revoked · 409 renewed by another call at the same moment, ask again |
 | `GET /api/devices` | user | — | `[{ id, name, platform, appVersion, createdAt, lastSeenAt }]` | — |
 | `DELETE /api/devices/{id}` | user | — | `204` (revokes all its tokens) | 404 |
 
@@ -41,6 +41,8 @@ Hashes are SHA-256; codes are 32 random bytes (device) / 8 chars from an unambig
    `/api/setups/*` read + upload + pending-installs (HCR-010), `GET /api/telemetry/sessions/me`,
    `GET /api/auth/me`, `/api/devices/token/refresh`. Everything else → 403.
 3. Refresh rotates; reuse of a rotated token revokes the device (same family logic as HCR-003).
+   A lost answer is not reuse: the old token is taken again for two minutes while its replacement is unused,
+   so Link asks again by itself every 15 seconds after a renewal without an answer.
 4. Device token lifetime 180 days sliding; `LastSeenAt` updated on refresh.
 5. Password reset revokes nothing (devices are separately managed); account deletion (HCR-002) revokes all.
 

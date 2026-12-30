@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Navigation;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace Turn_One_Link.Views;
@@ -17,32 +16,23 @@ public partial class LoginView : UserControl
     public LoginView()
     {
         InitializeComponent();
-        SignUpLink.NavigateUri = Services.Hub.SignUpPage;
-        SignUpLink.RequestNavigate += (s, e) =>
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = e.Uri.AbsoluteUri,
-                UseShellExecute = true
-            });
-        };
     }
 
     public void ShowError(string message)
     {
         ErrorText.Text = message;
-        ErrorText.Visibility = Visibility.Visible;
+        ErrorBox.Visibility = Visibility.Visible;
     }
 
     public void ClearError()
     {
-        ErrorText.Visibility = Visibility.Collapsed;
+        ErrorBox.Visibility = Visibility.Collapsed;
     }
 
     public void SetLoading(bool loading)
     {
         LoginButton.IsEnabled = !loading;
-        LoginButton.Content = loading ? "Signing in…" : "Sign In";
+        LoginButton.Content = loading ? "Signing in…" : "Sign in";
     }
 
     // ── Pairing ──────────────────────────────────────────────────────────────
@@ -57,21 +47,18 @@ public partial class LoginView : UserControl
     {
         ClearError();
         PairCodeText.Text = userCode;
-        PairStatusText.Text = "Waiting for approval…";
         PairStartPanel.Visibility = Visibility.Collapsed;
         EmailForm.Visibility = Visibility.Collapsed;
-        EmailToggleText.Visibility = Visibility.Collapsed;
+        EmailToggle.Visibility = Visibility.Collapsed;
         PairCodePanel.Visibility = Visibility.Visible;
     }
-
-    public void SetPairingStatus(string status) => PairStatusText.Text = status;
 
     public void ShowPairingStart()
     {
         SetPairingStarting(false);
         PairCodePanel.Visibility = Visibility.Collapsed;
         PairStartPanel.Visibility = Visibility.Visible;
-        EmailToggleText.Visibility = Visibility.Visible;
+        EmailToggle.Visibility = Visibility.Visible;
     }
 
     private void PairButton_Click(object sender, RoutedEventArgs e)
@@ -89,9 +76,12 @@ public partial class LoginView : UserControl
         bool showEmail = EmailForm.Visibility != Visibility.Visible;
         EmailForm.Visibility = showEmail ? Visibility.Visible : Visibility.Collapsed;
         PairStartPanel.Visibility = showEmail ? Visibility.Collapsed : Visibility.Visible;
-        EmailToggleRun.Text = showEmail ? "Sign in with your browser instead" : "Sign in with email instead";
+        EmailToggle.Content = showEmail ? "Use your browser instead" : "Use email instead";
         ClearError();
+        if (showEmail) EmailBox.Focus();
     }
+
+    private void SignUp_Click(object sender, RoutedEventArgs e) => Services.Browser.Open(Services.Hub.SignUpPage);
 
     // ── Email fallback ───────────────────────────────────────────────────────
 
@@ -103,7 +93,7 @@ public partial class LoginView : UserControl
 
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password))
         {
-            ShowError("Please enter your email and password.");
+            ShowError("Type your email and your password.");
             return;
         }
 

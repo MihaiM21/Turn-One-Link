@@ -1,0 +1,24 @@
+<UserControl x:Class="Turn_One_Link.Views.ReportView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource ScreenBox}">
+        <StackPanel>
+            <StackPanel Margin="16,13,16,14">
+                <TextBlock x:Name="Heading" Text="Tell us what went wrong" Style="{StaticResource Title}" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="Body" Style="{StaticResource Note}" Margin="0,4,0,0"
+                           Text="Link makes one file with its log, your settings and the list of your sessions. Never your sign-in."/>
+            </StackPanel>
+            <HeaderedContentControl x:Name="LapsSetting" Style="{StaticResource Setting}" Header="Add the laps of your last 2 sessions"
+                                    Tag="They help when a time is wrong or a lap is missing.">
+                <CheckBox x:Name="LapsSwitch" Style="{StaticResource Switch}" IsChecked="True" AutomationProperties.Name="Add the laps of your last 2 sessions"/>
+            </HeaderedContentControl>
+            <Border BorderBrush="{StaticResource PanelLine}" BorderThickness="0,1,0,0" Padding="16,12,12,12">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="MakeButton" Style="{StaticResource MainKey}" Content="Make the file" Click="Make_Click"/>
+                    <Button x:Name="DiscordButton" Style="{StaticResource MainKey}" Content="Open Discord" Visibility="Collapsed" Click="Discord_Click"/>
+                    <Button x:Name="ShowButton" Style="{StaticResource Key}" Content="Show the file" Margin="8,0,0,0" Visibility="Collapsed" Click="Show_Click"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+</UserControl>

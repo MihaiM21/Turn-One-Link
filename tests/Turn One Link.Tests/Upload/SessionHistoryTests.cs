@@ -60,6 +60,20 @@ public sealed class SessionHistoryTests : IDisposable
     }
 
     [Fact]
+    public void A_Session_The_Last_Run_Left_Open_Is_Not_Recording_Any_More()
+    {
+        var history = new SessionHistory(_path);
+        history.Started("s1", "ACC", "spa", "car");
+        history.LapCompleted("s1", 1, 140_000, valid: true);
+
+        var restarted = new SessionHistory(_path);
+        restarted.EndLeftOpen();
+
+        SessionRowText.IsListed(restarted.Entries.Single()).Should().BeTrue();
+        new SessionHistory(_path).Entries.Single().Ended.Should().BeTrue();
+    }
+
+    [Fact]
     public void A_Corrupt_File_Starts_An_Empty_List()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);

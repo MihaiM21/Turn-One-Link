@@ -1,505 +1,117 @@
 <UserControl x:Class="Turn_One_Link.Views.DashboardView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Background="Transparent">
+             xmlns:views="clr-namespace:Turn_One_Link.Views">
+    <StackPanel>
 
-    <Grid>
-        <!-- ══ Dashboard ══════════════════════════════════════════════════════════════
-             The window sizes itself to ContentRoot's measured height (see RequestResize);
-             the ScrollViewer only matters when that is taller than the screen. -->
-        <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled" Focusable="False">
-            <StackPanel x:Name="ContentRoot" Margin="16,14,16,16">
+        <!-- What Link is doing -->
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel>
+                <StackPanel Margin="16,13,16,14">
+                    <DockPanel>
+                        <TextBlock x:Name="LiveText" DockPanel.Dock="Right" Text="Live" Style="{StaticResource Name}" Margin="12,7,0,0"
+                                   VerticalAlignment="Top" ToolTip="Overlays and spectators see your car now" Visibility="Collapsed"/>
+                        <TextBlock x:Name="NowTitle" Style="{StaticResource Title}" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                    <TextBlock x:Name="NowDetail" Style="{StaticResource Note}" Margin="0,2,0,0"/>
 
-                <!-- Greeting + actions -->
-                <Grid Margin="2,0,0,12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="GreetingText" Text="Welcome back"
-                                   FontFamily="Segoe UI" FontSize="11"
-                                   Foreground="{StaticResource TextMutedBrush}"/>
-                        <TextBlock x:Name="UserNameText" Text="Driver" TextTrimming="CharacterEllipsis"
-                                   FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="SettingsButton" Style="{StaticResource IconButton}"
-                                Content="&#xE713;" ToolTip="Settings"
-                                AutomationProperties.Name="Settings"
-                                Click="SettingsButton_Click"/>
-                        <Button Style="{StaticResource GhostButton}" Content="Sign out"
-                                Margin="2,0,0,0" Click="SignOutButton_Click"/>
-                    </StackPanel>
-                </Grid>
+                    <ItemsControl x:Name="GameSettings" Margin="0,12,0,0" Focusable="False" Visibility="Collapsed">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{StaticResource PanelLine}" BorderThickness="0,1,0,0" Padding="0,6,0,7">
+                                    <DockPanel>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Note}" TextWrapping="NoWrap"/>
+                                        <TextBlock Text="{Binding Value}" Style="{StaticResource Name}" TextAlignment="Right" Margin="12,0,0,0"/>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
-                <!-- Sim card -->
-                <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <Grid>
-                            <TextBlock Text="SIM" Style="{StaticResource CardLabel}"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock x:Name="SimStatusLabel" Text="Disconnected"
-                                           Style="{StaticResource StatusText}" Margin="0,0,8,0"/>
-                                <Grid Width="10" Height="10" VerticalAlignment="Center">
-                                    <Ellipse x:Name="SimGlowDot" Width="18" Height="18" Margin="-4"
-                                             Opacity="0.45" Fill="Red">
-                                        <Ellipse.Effect><BlurEffect Radius="8"/></Ellipse.Effect>
-                                    </Ellipse>
-                                    <Ellipse x:Name="SimStatusDot" Width="8" Height="8" Fill="Red"/>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock x:Name="SimGameName" Text="No game detected"
-                                   Style="{StaticResource CardTitle}" Margin="0,6,0,0"/>
-                        <!-- Telemetry health check (LF-16): why no data is arriving, and how to fix it -->
-                        <Grid x:Name="SimHealthPanel" Margin="0,8,0,0" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE946;" FontFamily="{StaticResource IconFont}" FontSize="12"
-                                       Foreground="{StaticResource WarningBrush}" Margin="0,2,8,0"/>
-                            <TextBlock x:Name="SimHealthText" Grid.Column="1" Style="{StaticResource CardText}"
-                                       Foreground="{StaticResource WarningBrush}"/>
-                        </Grid>
-                    </StackPanel>
-                </Border>
+                    <views:LapBars x:Name="Bars" Margin="0,14,0,0" Visibility="Collapsed"/>
+                    <Border x:Name="LapsLine" BorderBrush="{StaticResource PanelLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0"
+                            Padding="0,9,0,0" Visibility="Collapsed">
+                        <DockPanel>
+                            <TextBlock x:Name="BestText" DockPanel.Dock="Right" Style="{StaticResource Figure}" Foreground="{StaticResource BestText}"/>
+                            <TextBlock x:Name="LapsText" Style="{StaticResource Note}"/>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
 
-                <!-- Turn One card: upload/stream state + recent sessions -->
-                <Border Style="{StaticResource Card}" Margin="0,8,0,0">
-                    <StackPanel>
-                        <Grid>
-                            <TextBlock Text="TURN ONE" Style="{StaticResource CardLabel}"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock x:Name="ServerStatusLabel" Text="Online"
-                                           Style="{StaticResource StatusText}" Margin="0,0,8,0"/>
-                                <Grid Width="10" Height="10" VerticalAlignment="Center">
-                                    <Ellipse x:Name="ServerGlowDot" Width="18" Height="18" Margin="-4"
-                                             Opacity="0.45" Fill="#22C55E">
-                                        <Ellipse.Effect><BlurEffect Radius="8"/></Ellipse.Effect>
-                                    </Ellipse>
-                                    <Ellipse x:Name="ServerStatusDot" Width="8" Height="8" Fill="#22C55E"/>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock x:Name="ServerStatusText" Text="Connected"
-                                   Style="{StaticResource CardTitle}" Margin="0,6,0,0"/>
-                        <TextBlock x:Name="ServerSubText" Style="{StaticResource CardText}"
-                                   Margin="0,2,0,0" Visibility="Collapsed"/>
-
-                        <!-- Recent sessions and their upload state (LF-13) -->
-                        <StackPanel x:Name="SessionSection" Visibility="Collapsed" Margin="0,10,0,0">
-                            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,8"/>
-                            <TextBlock Text="RECENT SESSIONS" Style="{StaticResource CardLabel}" Margin="0,0,0,4"/>
-                            <ItemsControl x:Name="SessionList" Focusable="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="0,3">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
-                                                           FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                                <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
-                                                           FontFamily="Segoe UI" FontSize="11"
-                                                           Foreground="{StaticResource TextMutedBrush}"/>
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="1" Text="{Binding State}" Margin="10,0,0,0"
-                                                       VerticalAlignment="Center"
-                                                       FontFamily="Segoe UI" FontSize="11" FontWeight="SemiBold"
-                                                       Foreground="{Binding StateBrush}"/>
-                                            <Button Grid.Column="2" Style="{StaticResource IconButton}"
-                                                    Width="26" Height="26" FontSize="11" Margin="6,0,-6,0"
-                                                    Content="&#xE8A7;" ToolTip="Open on Turn One"
-                                                    Visibility="{Binding OpenVisibility}"
-                                                    Tag="{Binding WebUrl}" Click="SessionOpen_Click"/>
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                <Border x:Name="NoticeBox" BorderBrush="{StaticResource PanelLine}" BorderThickness="0,1,0,0" Padding="16,10,12,11" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button x:Name="NoticeButton" DockPanel.Dock="Right" Margin="12,0,0,0" Click="NoticeButton_Click"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <DockPanel>
+                                <Rectangle x:Name="NoticeMark" Width="8" Height="8" Fill="{StaticResource Attention}" Margin="0,6,8,0" VerticalAlignment="Top"/>
+                                <TextBlock x:Name="NoticeTitle" Style="{StaticResource Name}" AutomationProperties.LiveSetting="Polite"/>
+                            </DockPanel>
+                            <TextBlock x:Name="NoticeText" Style="{StaticResource Note}"/>
                         </StackPanel>
-                    </StackPanel>
-                </Border>
-
-                <!-- Phone / LAN card -->
-                <Border x:Name="LocalDevicesCard" Style="{StaticResource Card}" Margin="0,8,0,0">
-                    <StackPanel>
-                        <Grid>
-                            <TextBlock Text="PHONE DASHBOARD" Style="{StaticResource CardLabel}"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock x:Name="LocalDeviceCountLabel" Text="0 connected"
-                                           Style="{StaticResource StatusText}" Margin="0,0,8,0"/>
-                                <Grid Width="10" Height="10" VerticalAlignment="Center">
-                                    <Ellipse x:Name="LocalGlowDot" Width="18" Height="18" Margin="-4"
-                                             Opacity="0.45" Fill="#EF4444">
-                                        <Ellipse.Effect><BlurEffect Radius="8"/></Ellipse.Effect>
-                                    </Ellipse>
-                                    <Ellipse x:Name="LocalStatusDot" Width="8" Height="8" Fill="#EF4444"/>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- Address + PIN -->
-                        <Grid Margin="0,8,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel x:Name="PortDisplayPanel" Orientation="Horizontal">
-                                <TextBlock x:Name="LocalAddressText" Text="ws://—:8080"
-                                           FontFamily="Consolas" FontSize="12"
-                                           Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                <Button x:Name="EditPortButton" Style="{StaticResource IconButton}"
-                                        Width="24" Height="24" FontSize="11" Margin="4,0,0,0"
-                                        Content="&#xE70F;" ToolTip="Change port"
-                                        Click="EditPortButton_Click"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="PIN" Style="{StaticResource CardLabel}" Margin="0,0,6,0"/>
-                                <TextBlock x:Name="LocalPinText" Text="——"
-                                           FontFamily="Consolas" FontSize="13" FontWeight="Bold"
-                                           Foreground="{StaticResource WarningBrush}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- Port editor (hidden by default) -->
-                        <StackPanel x:Name="PortEditPanel" Orientation="Horizontal" Margin="0,8,0,0"
-                                    Visibility="Collapsed">
-                            <TextBlock Text="Port" Style="{StaticResource StatusText}" Margin="0,0,8,0"/>
-                            <TextBox x:Name="PortInputBox" Style="{StaticResource DarkTextBox}"
-                                     Width="72" Height="28" FontFamily="Consolas" FontSize="12"
-                                     MaxLength="5" Padding="8,0" Text="8080"
-                                     KeyDown="PortInputBox_KeyDown"/>
-                            <Button Content="Apply" Style="{StaticResource PrimaryButton}"
-                                    Height="28" Width="60" FontSize="11" Margin="6,0,0,0"
-                                    Click="ApplyPortButton_Click"/>
-                            <Button Content="&#xE711;" Style="{StaticResource IconButton}"
-                                    Width="28" Height="28" FontSize="10" Margin="2,0,0,0"
-                                    ToolTip="Cancel" Click="CancelPortButton_Click"/>
-                        </StackPanel>
-
-                        <Button x:Name="ShowQrButton" Style="{StaticResource ChipButton}"
-                                HorizontalAlignment="Left" Margin="0,10,0,0"
-                                ToolTip="Show a QR code for the phone dashboard"
-                                Click="ShowQrButton_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xED14;" FontFamily="{StaticResource IconFont}" FontSize="11"
-                                           VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                <TextBlock x:Name="ShowQrText" Text="Show QR code" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-
-                        <!-- Phone dashboard QR (LF-17): the URL carries the PIN in its fragment -->
-                        <Grid x:Name="QrPanel" Margin="0,10,0,0" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Background="White" Padding="6" CornerRadius="8">
-                                <Image x:Name="LocalQrImage" Width="104" Height="104"
-                                       RenderOptions.BitmapScalingMode="NearestNeighbor"/>
-                            </Border>
-                            <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="Scan with a phone on the same Wi-Fi network."
-                                           Style="{StaticResource CardText}"
-                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                <TextBlock x:Name="LocalDashUrlText" Text="" Margin="0,6,0,0"
-                                           FontFamily="Consolas" FontSize="10" TextTrimming="CharacterEllipsis"
-                                           Foreground="{StaticResource TextMutedBrush}"/>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- Port-conflict warning (hidden by default) -->
-                        <Border x:Name="PortConflictBanner" Background="#2A1C05" CornerRadius="8"
-                                BorderThickness="1" BorderBrush="#5C3D0A" Padding="10,8"
-                                Margin="0,10,0,0" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="Port already in use" FontFamily="Segoe UI" FontSize="11.5"
-                                           FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"/>
-                                <TextBlock x:Name="PortConflictText" Style="{StaticResource CardText}"
-                                           Foreground="#E0B060" Margin="0,2,0,0"
-                                           Text="Port 8080 is already in use."/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Border>
-
-                <!-- Live telemetry HUD (only while the sim is streaming) -->
-                <Border x:Name="LiveTelemetryPanel" Style="{StaticResource Card}" Margin="0,8,0,0"
-                        Visibility="Collapsed">
-                    <StackPanel>
-                        <TextBlock Text="LIVE TELEMETRY" Style="{StaticResource CardLabel}"/>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock x:Name="LiveSpeedText" Text="0"
-                                           FontFamily="Segoe UI" FontSize="36" FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimaryBrush}"/>
-                                <StackPanel VerticalAlignment="Bottom" Margin="6,0,0,8">
-                                    <TextBlock Text="km/h" FontFamily="Segoe UI" FontSize="11"
-                                               Foreground="{StaticResource TextMutedBrush}"/>
-                                </StackPanel>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <TextBlock x:Name="LiveRpmText" Text="0" HorizontalAlignment="Right"
-                                               FontFamily="Consolas" FontSize="13" FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="RPM" HorizontalAlignment="Right" Style="{StaticResource BarLabel}"/>
-                                </StackPanel>
-                                <Border Width="46" Height="46" CornerRadius="10" Background="{StaticResource InsetBrush}"
-                                        BorderThickness="1" BorderBrush="{StaticResource BorderBrush}">
-                                    <TextBlock x:Name="LiveGearText" Text="N"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                               FontFamily="Segoe UI" FontSize="26" FontWeight="Bold"
-                                               Foreground="{StaticResource WarningBrush}"/>
-                                </Border>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- Bars: a full-width track with a fill scaled 0..1 (no layout pass per frame) -->
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="66"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="7"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="7"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Text="RPM" Style="{StaticResource BarLabel}"/>
-                            <Border Grid.Row="0" Grid.Column="1" Height="6" CornerRadius="3"
-                                    Background="{StaticResource InsetBrush}" ClipToBounds="True">
-                                <Border x:Name="RpmBar" CornerRadius="3" RenderTransformOrigin="0,0.5">
-                                    <Border.RenderTransform><ScaleTransform x:Name="RpmScale" ScaleX="0"/></Border.RenderTransform>
-                                    <Border.Background>
-                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                            <GradientStop Color="#4ADE80" Offset="0"/>
-                                            <GradientStop Color="#FFC14B" Offset="0.7"/>
-                                            <GradientStop Color="#EF4444" Offset="1"/>
-                                        </LinearGradientBrush>
-                                    </Border.Background>
-                                </Border>
-                            </Border>
-
-                            <TextBlock Grid.Row="2" Text="THROTTLE" Style="{StaticResource BarLabel}"/>
-                            <Border Grid.Row="2" Grid.Column="1" Height="6" CornerRadius="3"
-                                    Background="{StaticResource InsetBrush}" ClipToBounds="True">
-                                <Border x:Name="ThrottleBar" CornerRadius="3" Background="#4ADE80"
-                                        RenderTransformOrigin="0,0.5">
-                                    <Border.RenderTransform><ScaleTransform x:Name="ThrottleScale" ScaleX="0"/></Border.RenderTransform>
-                                </Border>
-                            </Border>
-
-                            <TextBlock Grid.Row="4" Text="BRAKE" Style="{StaticResource BarLabel}"/>
-                            <Border Grid.Row="4" Grid.Column="1" Height="6" CornerRadius="3"
-                                    Background="{StaticResource InsetBrush}" ClipToBounds="True">
-                                <Border x:Name="BrakeBar" CornerRadius="3" Background="#EF4444"
-                                        RenderTransformOrigin="0,0.5">
-                                    <Border.RenderTransform><ScaleTransform x:Name="BrakeScale" ScaleX="0"/></Border.RenderTransform>
-                                </Border>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
-                </Border>
-
-                <!-- Console log -->
-                <Border x:Name="ConsoleSection" Margin="0,8,0,0" Height="132"
-                        Background="{StaticResource InsetBrush}" CornerRadius="12"
-                        BorderThickness="1" BorderBrush="{StaticResource BorderBrush}">
-                    <ScrollViewer x:Name="ConsoleScroll" VerticalScrollBarVisibility="Auto"
-                                  Margin="10,8,4,8" Focusable="False">
-                        <TextBlock x:Name="ConsoleOutput" Margin="0,0,6,0"
-                                   FontFamily="Consolas" FontSize="10.5" LineHeight="15"
-                                   Foreground="#7FD99A" TextWrapping="Wrap"/>
-                    </ScrollViewer>
+                    </DockPanel>
                 </Border>
             </StackPanel>
-        </ScrollViewer>
+        </Border>
 
-        <!-- ══ Settings (covers the dashboard; the window grows to fit it when it can) ══ -->
-        <Grid x:Name="SettingsOverlay" Visibility="Collapsed" Background="{StaticResource BackgroundBrush}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                          Focusable="False">
-                <StackPanel x:Name="SettingsContent" Margin="16,10,16,16">
-
-                    <Grid Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal">
-                            <Button Style="{StaticResource IconButton}" Content="&#xE72B;" FontSize="12"
-                                    ToolTip="Back" AutomationProperties.Name="Back"
-                                    Margin="-6,0,4,0" Click="CloseSettingsButton_Click"/>
-                            <TextBlock Text="Settings" FontFamily="Segoe UI" FontSize="16" FontWeight="SemiBold"
-                                       Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- Dashboard -->
-                    <TextBlock Text="DASHBOARD" Style="{StaticResource SectionLabel}"/>
-                    <Border Style="{StaticResource Card}" Padding="14,4">
-                        <StackPanel>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Live telemetry" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Speed, gear, RPM and pedals while you drive" Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="ShowTelemetryToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Live telemetry"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                            <Border Height="1" Background="{StaticResource DividerBrush}"/>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Phone dashboard" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Address, PIN and QR code for a phone on your Wi-Fi" Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="ShowLocalWsToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Phone dashboard"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                            <Border Height="1" Background="{StaticResource DividerBrush}"/>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Console" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Log of what Link is doing" Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="ShowConsoleToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Console"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Telemetry -->
-                    <TextBlock Text="TELEMETRY" Style="{StaticResource SectionLabel}" Margin="4,16,0,8"/>
-                    <Border Style="{StaticResource Card}" Padding="14,4">
-                        <StackPanel>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Live streaming" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="For spectators and OBS overlays, from the next session. Laps upload either way." Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="LiveStreamingToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Live streaming"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                            <Border Height="1" Background="{StaticResource DividerBrush}"/>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="F1 on PlayStation / Xbox" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Receive F1 25 telemetry, including the 2026 Season Pack, from a console on your network" Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="F1ConsoleToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="F1 on PlayStation or Xbox"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                            <Border Height="1" Background="{StaticResource DividerBrush}"/>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Local session log" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Also keep a full telemetry log on this PC, about 10 MB a minute" Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="EnableSessionLoggingToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Local session log"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                            <Border Height="1" Background="{StaticResource DividerBrush}"/>
-                            <Grid Margin="0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                    <TextBlock Text="Crash reports" Style="{StaticResource SettingTitle}"/>
-                                    <TextBlock Text="Send anonymous crash reports. Applies after a restart." Style="{StaticResource SettingDesc}"/>
-                                </StackPanel>
-                                <CheckBox x:Name="SendCrashReportsToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center" AutomationProperties.Name="Crash reports"
-                                          Checked="SettingsToggle_Changed" Unchecked="SettingsToggle_Changed"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Help -->
-                    <TextBlock Text="HELP" Style="{StaticResource SectionLabel}" Margin="4,16,0,8"/>
-                    <Border Style="{StaticResource Card}" Padding="2">
-                        <StackPanel>
-                            <Button x:Name="OpenSessionsFolderButton" Style="{StaticResource RowButton}"
-                                    Click="OpenSessionsFolderButton_Click">
+        <!-- The last sessions -->
+        <Border x:Name="SessionsBox" Style="{StaticResource ScreenBox}" Visibility="Collapsed">
+            <StackPanel Margin="0,0,0,2">
+                <DockPanel Margin="0,0,6,0">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="All laps" ToolTip="Open your laps on Turn One" Click="AllLaps_Click"/>
+                    <TextBlock Text="Last sessions" Style="{StaticResource ScreenTitle}"/>
+                </DockPanel>
+                <ItemsControl x:Name="SessionList" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource Row}" Tag="{Binding Page}" IsHitTestVisible="{Binding CanOpen}" Focusable="{Binding CanOpen}"
+                                    AutomationProperties.Name="{Binding Title}" ToolTip="Open on Turn One" Click="Session_Click">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                               Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBlock Grid.Column="1" Text="Open sessions folder" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10"
-                                               Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
-                                </Grid>
-                            </Button>
-                            <Border Height="1" Background="{StaticResource DividerBrush}" Margin="12,0"/>
-                            <Button x:Name="ReportProblemButton" Style="{StaticResource RowButton}"
-                                    ToolTip="Builds a zip with the log, settings and app version (never your sign-in) to attach to a bug report"
-                                    Click="ReportProblemButton_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="&#xEBE8;" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                               Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBlock Grid.Column="1" Text="Report a problem" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10"
-                                               Foreground="{StaticResource TextTertiaryBrush}" VerticalAlignment="Center"/>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition/>
+                                        <RowDefinition/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="{Binding Title}" Style="{StaticResource Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Best}" Style="{StaticResource Figure}" HorizontalAlignment="Right" Margin="12,0,0,0"/>
+                                    <TextBlock Grid.Row="1" Text="{Binding Detail}" FontSize="13" Foreground="{StaticResource InkDim}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Status}" FontSize="13" Foreground="{StaticResource Attention}"
+                                               HorizontalAlignment="Right" Margin="12,0,0,0"/>
                                 </Grid>
                             </Button>
-                        </StackPanel>
-                    </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
 
-                    <TextBlock x:Name="VersionLabel" Text="v0.0.0" HorizontalAlignment="Center" Margin="0,14,0,0"
-                               FontFamily="Segoe UI" FontSize="10.5" Foreground="{StaticResource TextTertiaryBrush}"/>
-                </StackPanel>
-            </ScrollViewer>
-        </Grid>
-    </Grid>
+        <!-- The phone -->
+        <Border Style="{StaticResource ScreenBox}">
+            <StackPanel Margin="16,11,12,12">
+                <DockPanel>
+                    <Button x:Name="CodeButton" DockPanel.Dock="Right" Style="{StaticResource Key}" Content="Show code" Margin="12,0,0,0" Click="CodeButton_Click"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Your phone as a gap display" Style="{StaticResource Name}"/>
+                        <TextBlock x:Name="PhoneText" Text="The gap to your best lap, live." Style="{StaticResource Note}"/>
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel x:Name="CodePanel" Margin="0,12,0,0" Visibility="Collapsed">
+                    <Border Background="White" CornerRadius="4" Padding="7" VerticalAlignment="Top">
+                        <Image x:Name="CodeImage" Width="104" Height="104" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                               AutomationProperties.Name="Code to scan with your phone"/>
+                    </Border>
+                    <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Note}">
+                            <Run Text="Or open"/> <Run x:Name="PhoneAddress" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                            <Run Text="and type"/> <Run x:Name="PhoneCode" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                        </TextBlock>
+                        <TextBlock Text="It stays the same, so your phone only needs it once." Style="{StaticResource Note}" Margin="0,8,0,0"/>
+                        <Button Style="{StaticResource Tool}" Content="Make a new code" HorizontalAlignment="Left" Margin="-10,4,0,0" Click="NewCode_Click"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
 </UserControl>

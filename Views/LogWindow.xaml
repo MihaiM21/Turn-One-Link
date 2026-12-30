@@ -1,0 +1,23 @@
+<Window x:Class="Turn_One_Link.Views.LogWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Turn One Link log" Icon="/Content/logo32.png"
+        Width="760" Height="460" MinWidth="360" MinHeight="200"
+        Background="{StaticResource Panel}" Foreground="{StaticResource Ink}"
+        FontFamily="{StaticResource TextFont}" FontSize="14" WindowStartupLocation="CenterScreen">
+    <DockPanel Margin="8">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
+            <Button Style="{StaticResource Key}" Content="Copy all" Click="Copy_Click"/>
+        </DockPanel>
+        <Border Style="{StaticResource ScreenBox}" Margin="0">
+            <TextBox x:Name="Lines" IsReadOnly="True" Height="NaN" FontFamily="Consolas" FontSize="13" Foreground="{StaticResource InkMid}"
+                     AutomationProperties.Name="Log" TextWrapping="NoWrap">
+                <TextBox.Template>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="12,10,4,10" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </TextBox.Template>
+            </TextBox>
+        </Border>
+    </DockPanel>
+</Window>

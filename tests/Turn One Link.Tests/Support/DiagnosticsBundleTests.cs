@@ -85,6 +85,16 @@ public sealed class DiagnosticsBundleTests : IDisposable
     }
 
     [Fact]
+    public void Laps_The_Hub_Refused_Are_In_The_Report()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Data, "refused", "session-9"));
+        File.WriteAllText(Path.Combine(dir.FullName, "lap-004.ndjson"), "{}");
+
+        Read(DiagnosticsBundle.Create(Data, Out, includeTelemetry: true)).Keys
+            .Where(k => k.EndsWith(".ndjson")).Should().BeEquivalentTo("refused/session-9/lap-004.ndjson", "outbox/session-2/lap-001.ndjson");
+    }
+
+    [Fact]
     public void Keeps_Only_The_End_Of_A_Huge_Log()
     {
         var log = Path.Combine(Data, "turnone_debug.log");

@@ -28,6 +28,9 @@ public sealed class LapRecorder
     private readonly List<(long Ts, int Lap, string Json)> _ticks = new();
     private int _lastLap = -1;
 
+    /// <summary>A lap (session id, number) is in the outbox.</summary>
+    public event Action<string, int>? LapSaved;
+
     /// <summary>Raised with the session id after a lap or end file lands in the outbox.</summary>
     public event Action<string>? OutboxChanged;
 
@@ -101,7 +104,7 @@ public sealed class LapRecorder
             body = sb.ToString();
         }
 
-        WriteAtomic(sessionId, $"lap-{lap.Lap:D4}.ndjson", body);
+        if (!WriteAtomic(sessionId, $"lap-{lap.Lap:D4}.ndjson", body, () => LapSaved?.Invoke(sessionId, lap.Lap))) return;
         _log?.Invoke($"[UPLOAD] Lap {lap.Lap} saved for upload.");
     }
 
@@ -114,14 +117,43 @@ public sealed class LapRecorder
             _ticks.Clear();
         }
 
-        var end = JsonSerializer.Serialize(new
-        {
-            end = new { endedAt = endedAt.ToUnixTimeMilliseconds(), lapsCompleted, bestLapMs },
-        }, V2Envelope.JsonOptions);
-        WriteAtomic(sessionId, "end.json", end);
+        WriteEnd(sessionId, endedAt, lapsCompleted, bestLapMs);
     }
 
-    private void WriteAtomic(string sessionId, string fileName, string content)
+    private void WriteEnd(string sessionId, DateTimeOffset endedAt, int lapsCompleted, int bestLapMs) =>
+        WriteAtomic(sessionId, "end.json", JsonSerializer.Serialize(new
+        {
+            end = new { endedAt = endedAt.ToUnixTimeMilliseconds(), lapsCompleted, bestLapMs },
+        }, V2Envelope.JsonOptions));
+
+    /// <summary>
+    /// Ends the sessions the last run left open (Windows shut down, the power went, Link was killed), at the time of
+    /// their last lap, so the queue can finish them. Call it before anything records.
+    /// </summary>
+    public void EndLeftOpen(IReadOnlyList<SessionHistoryEntry> known)
+    {
+        if (!Directory.Exists(_outboxDir)) return;
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(_outboxDir))
+            {
+                if (File.Exists(Path.Combine(dir, "end.json"))) continue;
+                var laps = Directory.GetFiles(dir, "lap-*.ndjson", SearchOption.AllDirectories);
+                if (laps.Length == 0) continue;
+
+                var sessionId = Path.GetFileName(dir);
+                var entry = known.FirstOrDefault(e => e.SessionId == sessionId);
+                WriteEnd(sessionId, laps.Max(File.GetLastWriteTimeUtc), entry?.Laps ?? laps.Length, entry?.BestLapMs ?? 0);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log?.Invoke($"[UPLOAD] Couldn't finish an earlier session: {ex.Message}");
+        }
+    }
+
+    /// <param name="onWritten">Runs before the queue is told, so nobody hears that a lap was sent before it was saved.</param>
+    private bool WriteAtomic(string sessionId, string fileName, string content, Action? onWritten = null)
     {
         try
         {
@@ -131,7 +163,9 @@ public sealed class LapRecorder
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, content, new UTF8Encoding(false));
             File.Move(tmp, path, overwrite: true);
+            onWritten?.Invoke();
             OutboxChanged?.Invoke(sessionId);
+            return true;
         }
         catch (IOException ex)
         {
@@ -141,5 +175,6 @@ public sealed class LapRecorder
         {
             _log?.Invoke($"[UPLOAD] Couldn't save {fileName}: {ex.Message}");
         }
+        return false;
     }
 }

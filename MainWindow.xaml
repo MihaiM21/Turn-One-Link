@@ -1,102 +1,65 @@
 <Window x:Class="Turn_One_Link.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Turn_One_Link"
-        mc:Ignorable="d"
         Title="Turn One Link"
         Icon="/Content/logo32.png"
-        Width="380" Height="480"
-        MinWidth="380" MinHeight="200"
-        WindowStyle="None"
-        AllowsTransparency="True"
-        Background="Transparent"
-        ResizeMode="NoResize"
+        Width="360" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="CanMinimize"
+        Background="{StaticResource Panel}" Foreground="{StaticResource Ink}"
+        FontFamily="{StaticResource TextFont}" FontSize="14"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         WindowStartupLocation="CenterScreen">
 
-    <!-- Drop shadow wrapper -->
-    <Border Margin="20" CornerRadius="16"
-            Background="{StaticResource BackgroundBrush}">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="40" ShadowDepth="0" Opacity="0.7"/>
-        </Border.Effect>
+    <!-- A real window, not a see-through one with a painted shadow: that one was drawn by the processor, frame by frame. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="46" ResizeBorderThickness="0" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
 
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="48"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-
-            <!-- Top accent line -->
-            <Border Grid.Row="0" Grid.RowSpan="2" CornerRadius="16"
-                    BorderThickness="1" BorderBrush="#1AFFFFFF" IsHitTestVisible="False"/>
-
-            <!-- Title bar -->
-            <Grid Grid.Row="0" Background="Transparent"
-                  MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <!-- Logo + Title -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal"
-                            VerticalAlignment="Center" Margin="16,0,0,0">
-                    <!-- Status accent mark -->
-                    <Border x:Name="AccentMark" Width="3" Height="16" CornerRadius="2"
-                            Margin="0,0,10,0">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#FF4D6A" Offset="0"/>
-                                <GradientStop Color="#E8173A" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <Border.Effect>
-                            <DropShadowEffect Color="#E8173A" BlurRadius="8" ShadowDepth="0" Opacity="0.9"/>
-                        </Border.Effect>
-                    </Border>
-                    <Image Source="/Content/logo mic.png" Width="20"/>
-                    
-                    <TextBlock Text="TURN ONE" FontFamily="Segoe UI"
-                               FontSize="13" FontWeight="Bold"
-                               Foreground="White" VerticalAlignment="Center" Margin="10 0 0 0"/>
-                    <TextBlock Text=" LINK" FontFamily="Segoe UI"
-                               FontSize="13" FontWeight="Light"
-                               Foreground="{StaticResource TextSecondaryBrush}"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
-
-                <!-- Window controls -->
-                <StackPanel Grid.Column="1" Orientation="Horizontal"
-                            VerticalAlignment="Center" Margin="0,0,8,0">
-                    <Button Style="{StaticResource ChromeButton}"
-                            Click="MinimizeButton_Click"
-                            ToolTip="Minimize">
-                        <Grid Width="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Data="M 6,12 L 18,12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                        </Grid>
-                    </Button>
-                    <Button Style="{StaticResource ChromeButton}"
-                            Click="CloseButton_Click"
-                            ToolTip="Close">
-                        <Grid Width="24" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Data="M 7,7 L 17,17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                            <Path Data="M 17,7 L 7,17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                        </Grid>
-                    </Button>
-                </StackPanel>
-
-                <!-- Separator line -->
-                <Border Grid.ColumnSpan="2" VerticalAlignment="Bottom"
-                        Height="1" Background="{StaticResource BorderBrush}"/>
-            </Grid>
-
-            <!-- Content area — swapped by code-behind -->
-            <ContentControl x:Name="MainContent" Grid.Row="1"/>
+    <DockPanel>
+        <!-- Title bar: its foot is a distance scale, as on the site -->
+        <Grid DockPanel.Dock="Top" Height="46" Background="{StaticResource BarFace}">
+            <Rectangle Height="8" VerticalAlignment="Bottom" SnapsToDevicePixels="True">
+                <Rectangle.Fill>
+                    <DrawingBrush TileMode="Tile" Viewport="0,0,60,8" ViewportUnits="Absolute" Viewbox="0,0,60,8" ViewboxUnits="Absolute">
+                        <DrawingBrush.Drawing>
+                            <DrawingGroup>
+                                <GeometryDrawing Brush="Transparent" Geometry="M0,0 H60 V8 H0 Z"/>
+                                <GeometryDrawing Brush="#383635" Geometry="M12,4 h1 v3 h-1 Z M24,4 h1 v3 h-1 Z M36,4 h1 v3 h-1 Z M48,4 h1 v3 h-1 Z"/>
+                                <GeometryDrawing Brush="#595654" Geometry="M0,0 h1 v7 h-1 Z"/>
+                                <GeometryDrawing Brush="#2A2928" Geometry="M0,7 h60 v1 h-60 Z"/>
+                            </DrawingGroup>
+                        </DrawingBrush.Drawing>
+                    </DrawingBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            <DockPanel Margin="14,0,6,4" LastChildFill="False">
+                <Viewbox x:Name="Logo" Width="23" Height="18" Margin="0,0,9,0" VerticalAlignment="Center">
+                    <Canvas Width="101" Height="80">
+                        <Path Fill="{StaticResource Ink}" Data="M0 0h69v18H0zM27 27h19v53H27z"/>
+                        <Path Fill="#E8112F" Data="M73 0h28v80H82V18h-9z"/>
+                    </Canvas>
+                </Viewbox>
+                <Button x:Name="BackButton" Style="{StaticResource BarButton}" Margin="-8,0,6,0" Visibility="Collapsed"
+                        AutomationProperties.Name="Back" ToolTip="Back" Click="BackButton_Click">
+                    <Path Style="{StaticResource BarIcon}" Data="M9.5,3.5 L5,8 L9.5,12.5"/>
+                </Button>
+                <TextBlock x:Name="PageTitle" Text="Turn One Link" Style="{StaticResource Name}" VerticalAlignment="Center"/>
+                <Button DockPanel.Dock="Right" Style="{StaticResource BarButton}" AutomationProperties.Name="Close" ToolTip="Close" Click="CloseButton_Click">
+                    <Path Style="{StaticResource BarIcon}" Data="M4,4 L12,12 M12,4 L4,12"/>
+                </Button>
+                <Button DockPanel.Dock="Right" Style="{StaticResource BarButton}" AutomationProperties.Name="Minimize" ToolTip="Minimize" Click="MinimizeButton_Click">
+                    <Path Style="{StaticResource BarIcon}" Data="M3.5,8.5 L12.5,8.5"/>
+                </Button>
+                <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Visibility="Collapsed"
+                        AutomationProperties.Name="Settings" ToolTip="Settings" Click="SettingsButton_Click">
+                    <Path Style="{StaticResource BarIcon}"
+                          Data="M2,4.5 H8.6 M12.8,4.5 H14 M2,11.5 H3.1 M7.3,11.5 H14 M12.5,4.5 A1.8,1.8 0 1 1 8.9,4.5 A1.8,1.8 0 1 1 12.5,4.5 M7,11.5 A1.8,1.8 0 1 1 3.4,11.5 A1.8,1.8 0 1 1 7,11.5"/>
+                </Button>
+            </DockPanel>
         </Grid>
-    </Border>
+
+        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <ContentControl x:Name="MainContent" Margin="8,8,8,0" Focusable="False"/>
+        </ScrollViewer>
+    </DockPanel>
 </Window>

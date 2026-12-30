@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 
 namespace Turn_One_Link.Services;
 
@@ -8,7 +7,7 @@ public enum SimStatus { Disconnected, Connected }
 public record SimConnectionState(SimStatus Status, string? GameName);
 
 /// <summary>
-/// Polls for a running sim every 500 ms. The game process is the source of truth: shared-memory
+/// Looks for a running sim every two seconds. The game process is the source of truth: shared-memory
 /// blocks (ACC's acpmf_*, iRacing's IRSDK map) outlive the game while our reader holds them open,
 /// so they can't tell us the game has quit.
 /// </summary>
@@ -43,21 +42,31 @@ public class ConnectionService : IDisposable
     /// </summary>
     public bool F1ConsoleMode { get; set; }
 
-    private static readonly string DebugLogPath = Path.Combine(AppPaths.DataDir, "turnone_debug.log");
+    /// <summary>One look goes over every process on the PC, all day long, so not more often than it has to be.</summary>
+    private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(2);
 
+    private readonly Action<string>? _log;
     private readonly System.Timers.Timer _timer;
     private SimConnectionState _lastSim = new(SimStatus.Disconnected, null);
 
     public event Action<SimConnectionState>? SimStatusChanged;
 
-    public ConnectionService()
+    public ConnectionService(Action<string>? log = null)
     {
+        _log = log;
         // AutoReset off + restart after each poll: a slow process scan can't overlap the next one.
-        _timer = new System.Timers.Timer(500) { AutoReset = false };
+        _timer = new System.Timers.Timer { AutoReset = false };
         _timer.Elapsed += (_, _) =>
         {
             try { Poll(); }
-            finally { if (_running) _timer.Start(); }
+            finally
+            {
+                if (_running)
+                {
+                    _timer.Interval = LookEvery.TotalMilliseconds;
+                    _timer.Start();
+                }
+            }
         };
     }
 
@@ -66,6 +75,7 @@ public class ConnectionService : IDisposable
     public void Start()
     {
         _running = true;
+        _timer.Interval = 1; // the first look is at once
         _timer.Start();
     }
 
@@ -82,51 +92,37 @@ public class ConnectionService : IDisposable
         var sim = DetectSim();
         if (sim != _lastSim)
         {
-            if (sim.Status == SimStatus.Connected) Log($"Status changed: Connected to {sim.GameName}");
-            else Log("Status changed: Disconnected");
+            _log?.Invoke(sim.Status == SimStatus.Connected ? $"[SIM] {sim.GameName} is running." : "[SIM] No sim is running.");
 
             _lastSim = sim;
             SimStatusChanged?.Invoke(sim);
         }
     }
 
-    private static void Log(string message)
-    {
-        try
-        {
-            Directory.CreateDirectory(AppPaths.DataDir);
-            File.AppendAllText(DebugLogPath, $"[{DateTime.Now:HH:mm:ss}] {message}\n");
-        }
-        catch (IOException) { /* best-effort diagnostics only */ }
-        catch (UnauthorizedAccessException) { }
-    }
+    private SimConnectionState DetectSim() =>
+        FindSim(RunningSims()) is { } game ? new(SimStatus.Connected, game)
+        : F1ConsoleMode ? new(SimStatus.Connected, F1ConsoleGameName)
+        : new(SimStatus.Disconnected, null);
 
-    private SimConnectionState DetectSim()
+    private static readonly HashSet<string> SimProcessNames =
+        KnownSims.SelectMany(s => s.ProcessNames).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The first known sim among the process names, or null.</summary>
+    public static string? FindSim(IReadOnlySet<string> running) =>
+        KnownSims.FirstOrDefault(sim => sim.ProcessNames.Any(running.Contains))?.GameName;
+
+    /// <summary>The names of the sim processes that are running, from a single list of processes.</summary>
+    private static HashSet<string> RunningSims()
     {
-        foreach (var sim in KnownSims)
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in Process.GetProcesses())
         {
-            foreach (var processName in sim.ProcessNames)
+            using (process)
             {
-                if (IsRunning(processName))
-                    return new SimConnectionState(SimStatus.Connected, sim.GameName);
+                if (SimProcessNames.Contains(process.ProcessName) && !HasExitedSafe(process)) found.Add(process.ProcessName);
             }
         }
-        return F1ConsoleMode
-            ? new SimConnectionState(SimStatus.Connected, F1ConsoleGameName)
-            : new SimConnectionState(SimStatus.Disconnected, null);
-    }
-
-    private static bool IsRunning(string processName)
-    {
-        var processes = Process.GetProcessesByName(processName);
-        try
-        {
-            return processes.Any(p => !HasExitedSafe(p));
-        }
-        finally
-        {
-            foreach (var p in processes) p.Dispose();
-        }
+        return found;
     }
 
     private static bool HasExitedSafe(Process p)

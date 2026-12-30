@@ -24,7 +24,7 @@ The development of Turn One Link is divided into five strategic phases:
 
 ### Phase 1: Core Engine ✅
 * [x] **Modern UI:** Minimalist, borderless Windows interface.
-* [x] **WebSocket Server:** Low-latency local broadcasting on port 8080 with PIN pairing.
+* [x] **WebSocket Server:** Low-latency local broadcasting with PIN pairing, on port 8080 or another free one.
 * [x] **T1 Protocol:** Unified JSON schema for all supported games (see [T1 Protocol](telemetry/t1_protocol.md)).
 * [x] **Connection Heartbeat:** Auto-recovery system for lost mobile signals (5s ping / 10s pong timeout).
 

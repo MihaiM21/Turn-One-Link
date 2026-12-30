@@ -68,7 +68,6 @@ public class TelemetryStreamingService : IDisposable
     };
 
     public event Action<TelemetryConnectionState>? ConnectionStateChanged;
-    public event Action? ReauthRequired;
 
     public TelemetryConnectionState State => _state;
 
@@ -322,10 +321,11 @@ public class TelemetryStreamingService : IDisposable
         while (!token.IsCancellationRequested)
         {
             // Renew (paired device) or validate (password login) the token before each connect attempt
-            if (!await _auth.EnsureFreshTokenAsync())
+            if (await _auth.EnsureFreshTokenAsync() is var state and not TokenState.Ready)
             {
-                _onLog?.Invoke("Telemetry: access token expired, requesting re-auth.");
-                ReauthRequired?.Invoke();
+                _onLog?.Invoke(state == TokenState.SignInNeeded
+                    ? "Live streaming needs you to sign in again."
+                    : "Live streaming can't reach Turn One, trying again.");
                 if (!await DelayAsync(backoff, token)) return;
                 backoff = NextBackoff(backoff);
                 continue;

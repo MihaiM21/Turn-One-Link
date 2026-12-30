@@ -1,6 +1,6 @@
 # T1 Protocol — Unified Telemetry Schema
 
-The **T1 Protocol** is the game-agnostic JSON format that Turn One Link broadcasts to all local mobile clients over the WebSocket server on port 8080.
+The **T1 Protocol** is the game-agnostic JSON format that Turn One Link broadcasts to all local mobile clients over the WebSocket server on port 8080, or another one when that isn't free (the window shows which).
 
 Unlike the cloud backend stream (which passes raw ACC structs), the T1 Protocol normalises data across all supported games so a single mobile app can connect regardless of which sim is running.
 
@@ -23,7 +23,8 @@ ws://<host-ip>:8080/
 { "pin": "482910" }
 ```
 
-The PIN is displayed in the Turn One Link desktop app dashboard. It regenerates each time the app starts.
+The PIN is in the window, under **Show code**. It stays the same until the driver makes a new one, and so does the port
+as long as it is free.
 
 ### 4. Receive auth result
 ```json

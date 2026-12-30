@@ -61,7 +61,7 @@ public sealed class LocalWebSocketServer : IDisposable
 
     // ── State ─────────────────────────────────────────────────────────────────
     private readonly string _pin;
-    private readonly int _port;
+    private int _port;
     private readonly Action<string>? _onLog;
     private readonly ConcurrentDictionary<string, ConnectedClient> _clients = new();
     private readonly ConcurrentDictionary<IPAddress, (int Failures, DateTime LockedUntil)> _pinFailures = new();
@@ -73,7 +73,6 @@ public sealed class LocalWebSocketServer : IDisposable
 
     // ── Events ────────────────────────────────────────────────────────────────
     public event Action<int>? ClientCountChanged;
-    public event Action? PortConflict;
 
     public int ClientCount => _clients.Count;
     public int Port => _port;
@@ -86,7 +85,7 @@ public sealed class LocalWebSocketServer : IDisposable
         _onLog = onLog;
     }
 
-    /// <summary>A 6-digit pairing PIN from a cryptographic RNG, new every launch.</summary>
+    /// <summary>A 6-digit pairing PIN from a cryptographic RNG.</summary>
     public static string GeneratePin() => RandomNumberGenerator.GetInt32(100_000, 1_000_000).ToString();
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -97,11 +96,11 @@ public sealed class LocalWebSocketServer : IDisposable
         {
             _listener = new TcpListener(IPAddress.Any, _port);
             _listener.Start();
+            _port = ((IPEndPoint)_listener.LocalEndpoint).Port; // 0 asked Windows for a free one
         }
         catch (SocketException ex)
         {
             _onLog?.Invoke($"[LOCAL] Could not bind to port {_port}: {ex.Message}");
-            PortConflict?.Invoke();
             return false;
         }
 
