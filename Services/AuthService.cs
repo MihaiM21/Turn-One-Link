@@ -37,6 +37,14 @@ public class AuthService
     private string? _deviceToken;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private volatile bool _signInNeeded;
+    private bool _askingAgain;
+
+    /// <summary>Tries that follow by themselves after a renewal without an answer: two minutes of them.</summary>
+    private const int RenewalRetries = 8;
+    internal TimeSpan RenewalRetryDelay { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>The tries running now, or the last ones.</summary>
+    internal Task AskingAgain { get; private set; } = Task.CompletedTask;
 
     /// <summary>The Hub ended this sign-in while Link was running. Raised once; the driver has to sign in again.</summary>
     public event Action? SignInNeeded;
@@ -265,7 +273,7 @@ public class AuthService
 
             using var response = await HttpClient.PostAsJsonAsync($"{_apiBaseUrl}/devices/token/refresh", new { deviceToken = _deviceToken });
             if (response.StatusCode == HttpStatusCode.Unauthorized) return AskToSignIn(); // revoked on the website
-            if (!response.IsSuccessStatusCode || !await ApplyDeviceTokensAsync(response.Content)) return WhileItLasts();
+            if (!response.IsSuccessStatusCode || !await ApplyDeviceTokensAsync(response.Content)) return NoAnswer();
             try { await PersistAsync(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
             {
@@ -275,7 +283,7 @@ public class AuthService
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return WhileItLasts();
+            return NoAnswer();
         }
         finally
         {
@@ -283,7 +291,29 @@ public class AuthService
         }
 
         // Offline: keep going while the current token lasts.
-        TokenState WhileItLasts() => IsTokenExpired(toleranceSeconds: 0) ? TokenState.Unreachable : TokenState.Ready;
+        TokenState NoAnswer()
+        {
+            if (!_askingAgain)
+            {
+                _askingAgain = true;
+                AskingAgain = Task.Run(AskAgainAsync);
+            }
+            return IsTokenExpired(toleranceSeconds: 0) ? TokenState.Unreachable : TokenState.Ready;
+        }
+    }
+
+    /// <summary>
+    /// The Hub may have renewed the sign-in and only its answer got lost. It takes the old device token for two
+    /// more minutes then, so Link can't leave the next try to whoever needs a token next. Once per renewal: after
+    /// these tries, the upload queue and the live stream ask at their own pace again.
+    /// </summary>
+    private async Task AskAgainAsync()
+    {
+        for (var i = 0; i < RenewalRetries; i++)
+        {
+            await Task.Delay(RenewalRetryDelay);
+            if (await EnsureFreshTokenAsync() == TokenState.SignInNeeded || !IsTokenExpired(toleranceSeconds: 120)) return;
+        }
     }
 
     /// <summary>The Hub answered 401 to a token that should still be good: renew it before the next call.</summary>
@@ -313,6 +343,7 @@ public class AuthService
             ? at
             : DateTimeOffset.UtcNow.AddMinutes(15);
         _signInNeeded = false;
+        _askingAgain = false;
         ApplyAuthorizationHeader(_accessToken);
         return true;
     }
