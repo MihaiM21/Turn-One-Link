@@ -32,6 +32,8 @@
       <PackageReference Include="QRCoder" Version="1.8.0" />
       <PackageReference Include="Sentry" Version="6.12.1" />
       <PackageReference Include="Velopack" Version="1.2.161" />
+      <!-- Not used here: IRSDKSharper asks for 16.3.0, also in its newest version. Goes when it asks for 18.1.2 or later. -->
+      <PackageReference Include="YamlDotNet" Version="18.1.2" />
     </ItemGroup>
 
     <!-- Crash reporting is off unless the build passes -p:SentryDsn=... (CI does, from a secret). -->
